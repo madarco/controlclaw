@@ -64,8 +64,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 2. The CLI and install scripts already out there only trust the old key. Sign that release's
    `SHA256SUMS` with the old key too, and publish it as `SHA256SUMS.old.minisig`, so people can
    check the new scripts with the key they already have.
-3. If the old key leaked, say so in the release notes and in SECURITY.md, and do not sign with it
-   again.
+3. If the old key leaked, say so in the release notes, and do not sign with it again.
 
 ## Tests
 

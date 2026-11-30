@@ -163,10 +163,6 @@ ControlClaw builds and signs releases in its own repo, not here. Each release sh
 file with a minisign signature, which `install.sh` and the CLI check
 ([`standalone/release/SIGNING.md`](standalone/release/SIGNING.md)).
 
-## Reporting a security problem
-
-See [SECURITY.md](SECURITY.md) to report a problem.
-
 ## License
 
 Copyright ControlClaw. Licensed under the GNU Affero General Public License v3.0 only

@@ -190,11 +190,12 @@ export function profilePorts(configText: string | null): number[] | null {
 }
 
 export function redsocksConf(proxyIp: string, proxyPort: number): string {
-  // redsocks takes C-style comments only.
+  // redsocks takes C-style comments only. log_info off: at info it logs every connection (T-diskspace);
+  // its limit and back-off warnings are above info and still logged.
   return `// ${HEADER.slice(2)}
 base {
   log_debug = off;
-  log_info = on;
+  log_info = off;
   log = stderr;
   daemon = off;
   redirector = iptables;
