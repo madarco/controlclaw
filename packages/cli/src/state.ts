@@ -115,6 +115,8 @@ export interface FirewallRecord {
   project?: string;
   /** The address other machines reach it at (`--listen`). */
   listen?: string;
+  /** `--wireguard`: where agents on other machines reach its WireGuard (`ipv4[:port]`). */
+  wireguard?: string;
   /** `--host`: install.sh, kept for `uninstall`. */
   installer?: string;
   steps: Step[];

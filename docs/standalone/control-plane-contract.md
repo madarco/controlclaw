@@ -126,8 +126,9 @@ The firewall beats every 5 s (`FIREWALL_POLL_MS`), and again as soon as a comman
 
 - **Response** (`IdentitiesReply`):
   `{identities: [{vm_id, private_ip, name, hostname, access_hostname, status, role, agent_addr?}]}`.
-  - `agent_addr` (cc-local only): `ip:port` where the firewall calls the agent's vm-agent, from pairing
-    (`agent_listen`), else `<private_ip>:3100`. The SaaS sends none: there the firewall uses `hostname`.
+  - `agent_addr`: `ip:port` where the firewall calls the agent's vm-agent, from pairing
+    (`agent_listen`), else `<private_ip>:3100`. The SaaS sends it only for an adopted agent; for a
+    created one the firewall uses `hostname`.
   - Only agents (`openclaw`, `gbrain`) with a private address.
   - The proxy names an agent by the source address of its connection.
 - **Errors**: 401, 403 (not `mitm`).
@@ -231,6 +232,81 @@ It is a page, so it has no runner case. Its contract is those three payloads.
 The vm-agent has endpoints of its own (`/config`, `/disk`, `/doctor-pin`, `/template*`,
 `/handle-certificate`, `/provision`). They are not part of this contract; the vm-agent's unmanaged mode
 covers them.
+
+## Adopted firewalls (BYOC)
+
+> Plan: [`byoc.md`](../plans/byoc.md). SaaS only. A standalone firewall uses none of this until it
+> joins a console with `mitm-agent adopt`.
+
+### POST /api/vm-agent/adopt
+
+The one call with no box token. It is how a firewall the console did not create gets its id and the
+console's key. The exchange is `/pair`'s, with its own tags.
+
+- **Request**: `{request: <JSON string>, proof}`, where
+  `proof = HMAC-SHA256(code, "cc-adopt-v1 request\n" + request)` and `code` is the 12 normalised
+  characters.
+- `request` (`AdoptRequest`): `{v: 1, nonce (32 bytes, hex), role: "mitm", public_key (SPKI PEM),
+  ca_fingerprint (sha256 hex of the CA's DER), facts: {hostname, os, arch, version, install:
+  "docker"|"host", standalone: bool}}`.
+- **Answer**: `{adoption: <JSON string>, mac}`, with
+  `mac = HMAC-SHA256(code, "cc-adopt-v1 response\n" + adoption)`.
+- `adoption` (`Adoption`): `{v: 1, nonce (echoed), vm_id, organization_id, organization_name,
+  saas_public_key (SPKI PEM), console_url, pages_address}`.
+- The firewall takes the answer only when the mac checks and the nonce is its own. It then writes
+  `KEYS_DIR/saas_public_key.pem`, `vm_id`, `vm_hostname` (= `pages_address`, when the console sends one: it is `null` when the console cannot trust the address the request came from), `adopted.json`
+  (`{vm_id, organization_id, console_url, adopted_at, install, standalone}`) and `adopted.env`, which
+  the install reads at the next start: `MITM_MODE=saas`, `ORG_ID`, `BOX_ID` (= `vm_id`), the endpoint
+  URLs under `console_url`, and `MITM_CONTROL_PLANE_HOST`.
+- The firewall prints its key's fingerprint for This is my machine: the sha256 of the public key's
+  SPKI DER, its first 16 bytes in lower-case hex, in groups of four separated by spaces
+  (`ab12 cd34 ef56 7890 ab12 cd34 ef56 7890`). The console shows the same.
+- The firewall's encrypted stores are bound to `{org}:{box}:<store>`. `adopt` writes
+  `KEYS_DIR/adopt-reseal.json` (the old ids: its own, or an earlier console's on `--force`), and at
+  its next start, before any store is opened and only when it runs as the new ids, the firewall seals
+  each store again for them, keeping a `.pre-adopt` copy of each. Nothing is resealed while the old
+  process may still write a store.
+- **Refusals**: 400 (a body that does not parse, a request that is not v1), 401 (no pending code
+  made this proof, or it expired), 409 (the code matched but the organization has a firewall
+  already; the code is spent), 429 (ten wrong tries a minute from one address).
+- The console keeps the code encrypted until it is used or expires. A matched code is spent by any
+  answer, good or refused.
+
+### Commands (SaaS only)
+
+| Action | Payload | Result `data` | What it does |
+| --- | --- | --- | --- |
+| `agents.pair-code` | `{vmId, name?, ttlMin?}` | `{code, expiresAt}` (epoch seconds) | A pairing code (`cc_local::pairing`) for the agent row `vmId`: the agent paired with it gets `vmId` as its id. `name` becomes its pairing name; the console sends the agent's short name, which a code's message for its update shows (`adopted-update.propose`). Refused for a `vmId` that is paired, or that the console unpaired (retired): such an id is paired again only after the agent unpairs itself from its machine, or with a code made on the firewall (`mitm-agent pair-code --agent-id <id> --replace`). |
+| `agents.unpair` | `{vmId}` | `{removed: bool}` | Forgets a paired agent: its row in `local.db` (and so its WireGuard peer), and its waiting codes; the id is retired (see `agents.pair-code`). |
+| `agent.call` | `{vmId, route}` | the agent's answer | `route` is `status`, `health`, `start`, `stop`, `restart` or `channels-status` (GET for `status`, `health` and `channels-status`, which reads `/channels/status`: the channels and the pairings waiting for approval; POST `{}` for the rest). `update` is refused: an update goes through `adopted-update.*` (an older firewall, Rust 1.10.0 and before, took it, with `version`, and no code). The firewall calls the agent's vm-agent at the address it paired at, with a console token (`{vmId}`, no purpose) signed with its own key. An agent this firewall did not pair is refused. |
+| `pages.address` | `{name}` | `{}` | Writes `KEYS_DIR/vm_hostname`: where browsers reach this firewall's pages. A hostname or IPv4 address, no port. |
+| `adopted.imported` | `{}` | `{}` | The console took `import`: the firewall stops sending it (`STATE_DIR/import-done.json`). |
+| `adopted.update` | `{version}` | refused | Refused: an update goes through `adopted-update.*`. An older firewall (Rust 1.10.0 and before) took it with no code. |
+| `adopted-update.propose` | `{changeId, version, agent?: {vmId, name?}}` | `awaiting_code` `{changeId, summary, sentVia, expiresAt, attemptsLeft}`, or on first use the apply's answer with `tofu: true` | An update of this firewall (no `agent`) or of an agent it paired, to `version`. The firewall sends the code with a summary built from its own facts, the release first ("Update to 0.15.0: the software on your firewall", "Update to 0.15.0: ControlClaw's agent on atlas"); the agent's name is the one in its pairing record when it is a plain name (`^[a-z0-9][a-z0-9-]{0,62}$`; the console sends the agent's short name in `agents.pair-code`), else its id and the address it paired at ("… on cm4f… at 10.77.0.3"). `agent.name` is never shown, and one over 63 characters or with a line break is refused. Refused before a code goes out when the version is not `major.minor.patch`, the host has no update unit, or the agent is not paired here. With nobody set to get codes it applies at once. Scope `adopted-update:self` or `adopted-update:<vmId>`. Feature `adopted_update_code`. |
+| `adopted-update.confirm` | `{changeId, vmId?, code}` | this firewall: status `running` (outcome later as `adopted.updated:<version>`); an agent: status `applied`, the agent's answer; both with `{changeId, summary, sentVia, tofu: false}` | On a right code, the release the code was sent for (never one the confirm carries): this firewall asks its host to update it (`STATE_DIR/update-request.json`, read by the host's `controlclaw-update` unit, which answers in `update-result.json`; refused when the host has no update unit, `STATE_DIR/updater.json`). The change is recorded (`STATE_DIR/update-change.json`) before the request is written; when it cannot be, nothing starts and the answer is `failed`. The host's answer comes as `adopted.updated:<version>` with `data: {changeId}`, the change the request was written for (also after first use); a request written by hand on the machine has none. The console settles that change by it, even when the `running` answer was lost in the restart. For an agent, the firewall calls the agent's `GET /update?version=<v>` with a console token signed with its own key. `expired` or `invalid_code {attemptsLeft}` otherwise. |
+| `adopted-update.cancel` | `{changeId?, vmId?}` | `cancelled` | Drops the pending code. |
+
+The host's update unit takes only `major.minor.patch`, refuses a version older than the installed one (the same one is done at once), checks release files against the release key and the firewall image's id against `controlclaw-firewall-<version>.ids`, signed with the release; an `install.sh` firewall keeps its options (`--reuse-options`).
+
+Pairing in SaaS mode runs only on a firewall with `KEYS_DIR/adopted.json`. It is the `/pair`
+endpoint of a standalone firewall, on `PAIR_BIND`. The code's `agent_id` is the console's `vmId`.
+
+### Beat fields (SaaS only)
+
+| Field | Sent | Shape |
+| --- | --- | --- |
+| `agents_paired` | every beat while there is one | `[{vm_id, public_key, agent_addr, private_ip, mode: "docker"\|"host"\|"remote"\|"proxy", wg_public_key?, paired_at, name?, origin: "console"\|"firewall"}]`: the agents in `local.db`. `console`: paired with a code the console asked for, under its row id; the console takes the key only for a row it asked this firewall to pair, and only once. `firewall`: paired with a code made on the firewall itself (`controlclaw up --all --console`, or before it joined), under pairing's own `agent_<hex>` id; vouched for by the firewall, for the console to add as an adopted agent, called by `name` (the code's, else the machine's own `--name`). |
+| `import` | every beat, on a firewall that was standalone, until the console sends `adopted.imported` or hands out any command (it hands out none before This is my machine), and at most 24 hours after `adopt` | `{rules: [Rule], ai: AiSettings?}` from `local.db`, without the rules it makes for its own model keys and bots. The console imports it once, then sends `adopted.imported`. Paired agents come in `agents_paired`. |
+| `adopted` | every beat | `{version, install: "docker"|"host", updater: bool}`: the firewall is adopted, how it runs, and whether its host has the update unit. |
+| `features` | every beat | An adopted firewall adds `adopted_update_code`: it takes `adopted-update.*`. Without it (Rust 1.10.0 and before) the console offers no Update for the firewall or its agents. |
+
+### Identities
+
+For an adopted agent the console sends `agent_addr` (`ip:port`) and `private_ip` from
+`agents_paired`: the proxy names the agent by `private_ip`. An adopted firewall calls an agent it
+paired at the address in its own pairing record (`local.db`), over plain HTTP with bound tokens, and
+never at an `agent_addr` the console sends: the console names agents, it does not say where they
+are. Agents it did not pair are called at their hostname, as before.
 
 ## Commands
 
@@ -378,6 +454,7 @@ The field types and the `kind` values of each family are in its file under
 | Actions | Why | Handler |
 | --- | --- | --- |
 | `access.revoke`, `access.revoke_all` | Browsers signed in with console intents. A standalone firewall uses its own login. | `core/access.rs` |
+| `adopted-update.propose`, `.confirm`, `.cancel` | Updates of an adopted firewall and its agents, from the console's release. | `core/adopted_update.rs` |
 | `apply.propose`, `apply.confirm`, `apply.cancel` | Templates, skills and shared notes. | `core/apply.rs` |
 | `auto-update.propose`, `.confirm`, `.cancel`, `.disable` | Updates through our Ansible. | `core/auto_update.rs` |
 | `backup.run`, `backup.firewall-run`, `backup.restore.{propose,confirm,cancel}`, `backup.recovery.{propose,confirm,cancel,rebind}`, `backup.firewall-restore`, `backup.firewall-restore.{confirm,cancel}` | Backups to our S3. | `core/backup.rs` |

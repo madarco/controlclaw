@@ -45,6 +45,7 @@ Only `mode` is required.
 | --- | --- |
 | `listen` | Where the agent listens. Default `127.0.0.1:3102` (3100 is the firewall agent's, 3101 its AI judge: a firewall in a container may share the machine). A file written before keeps the port it names; remote mode keeps 3100, where the firewall calls a tunnel address. An address that is not on the machine yet (a tunnel or a Docker bridge that comes up later) is tried again every 2 s. |
 | `state_dir` | The agent's own files: session secret, keypair, channel state. Default `~/.local/state/controlclaw`. |
+| `update_dir` | Where update requests (`update-request.json`) and their answers go, for the host's update unit. Default `state_dir`. `controlclaw connect --console` sets `/var/lib/controlclaw/agent-update`: root owns it and every folder above it, and only this agent's group writes in it, so the root unit never works in a folder the agent's user could point elsewhere. The release that was installed is kept in `/etc/controlclaw/vm-agent.version` (root's); an update never goes back from it, and without it updates are refused. |
 | `agent_id` | The id the firewall gave this agent. Once set, tokens must name it. |
 | `firewall.public_key` | The firewall's Ed25519 public key (PEM). It opens every route (see below). |
 | `firewall.url` | Shown on `/status`. Nothing calls it yet. |
@@ -52,6 +53,7 @@ Only `mode` is required.
 | `firewall.allow_from` | The only addresses that may connect: the firewall, as it reaches this machine. A connection from any other is closed before anything is read. Without any, every address may (tokens are still needed). |
 | `firewall.hostnames` | The names the firewall signs this agent's tokens for. Once one bound token was taken, a token for another name is refused. Without any, the name is not checked (the agent logs this once at start). |
 | `openclaw.*` | Overrides what discovery finds. `runs` is one of `auto`, `systemd-user`, `systemd-system`, `docker`, `pm2`, `process`. |
+| `console.url` | An agent adopted by a console (`controlclaw connect --console`, [`docs/plans/byoc.md`](../../../docs/plans/byoc.md)): the console's origin. See "An adopted agent" below. |
 
 Pairing (`controlclaw connect --code`) writes `listen`, `firewall` and `agent_id`. The firewall calls
 the agent at the `listen` it was told at pairing (`agent_listen`), over plain HTTP, with tokens signed
@@ -135,7 +137,7 @@ user on the same machine can read them in the process list while a call runs.
 
 ## What is on and what is off
 
-On: `/health`, `/status`, `/start`, `/stop`, `/restart`, `/llm/*` (models), `/channels/*`,
+On: `/health`, `/status`, `/start`, `/stop`, `/restart`, `/skills` (report and switch), `GET /update` (an adopted agent), `/llm/*` (models), `/channels/*`,
 `/kill/*` (the firewall's emergency stop: OpenClaw stopped and started the way it runs), and:
 - `/search/*`: the provider's plugin and key, through the CLI discovery found. Stock OpenClaw has
   no Tavily or Brave plugin: install it first (`openclaw plugins install @openclaw/tavily-plugin`),
@@ -158,6 +160,26 @@ egress, register, ready report), the pool, templates, backups, the brain's own s
 the watchdog, update, meetings, phone, the agent's own pages and sign-in, files, website logins,
 Drive, Google, AgentMail, SSH, Tailscale, logs, skills, and the activity, metrics, audit and
 approvals reports.
+
+## An adopted agent
+
+With `console.url` and an `agent_id` (the console's id for it, which pairing with an adopted firewall
+gives), the agent is one a console adopted:
+
+- It writes `vm_id` and `config_api_url` in its state folder at start, so its box token names its id
+  and is signed with its own key, which the firewall gave the console at pairing.
+- It sends the console what a created agent sends: OpenClaw's tools and runs ledger (`audit.rs`,
+  through `openclaw gateway call audit.activity.list`, records as the ledger gives them) and a CPU,
+  memory and disk sample a minute (`metrics.rs`), to `/api/vm-agent/activity`. OpenClaw's approvals
+  already go to the firewall's gate, which hands them to its console.
+- The console never calls it: start, stop, restart, status and update come through the firewall
+  (`agent.call`), with the firewall's key.
+- `GET /update` asks this machine's `controlclaw-update` unit for the newest release, through
+  `update-request.json` in the state folder; the unit answers in `update-result.json`, which `/status`
+  shows under `update`. Without the unit (`updater.json` in the state folder) it answers 409.
+- `/skills`, `/skills/enabled` and `/skills/remove`: the report and switch of OpenClaw's skills,
+  through its CLI. Installing a skill from the console's directory needs the template runner, which
+  this mode does not have.
 
 ## Running it
 

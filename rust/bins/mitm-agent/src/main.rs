@@ -156,6 +156,9 @@ async fn main() {
     if args.first().map(String::as_str) == Some("reset-admin") {
         core::local_admin::reset_admin();
     }
+    if args.first().map(String::as_str) == Some("adopt") {
+        core::adopt_cmd::run(&config, &args[1..]).await;
+    }
     if config.mode.standalone() {
         check_standalone();
         tracing::info!(
@@ -170,6 +173,15 @@ async fn main() {
     if config.org_id.is_empty() || config.box_id.is_empty() {
         die("ORG_ID and BOX_ID are required");
     }
+    // A firewall that just joined a console: its stores sealed for its new ids, before any opens.
+    core::adopt_cmd::reseal_pending(
+        &config,
+        &[
+            core::adopted::state_dir(),
+            std::path::PathBuf::from("/opt/controlclaw/mitm"),
+            config.proxy_config_dir.clone(),
+        ],
+    );
     // Before anything calls a control plane (`SHIP_ONCE` in `early`, the first sync): a standalone
     // firewall's calls go to its own.
     let local = config
@@ -272,6 +284,7 @@ async fn main() {
                 agent_version: cfg.agent_version.clone(),
                 service: "controlclaw-mitmproxy".into(),
                 action_timeout: Duration::from_secs(30),
+                proxy_port: ControlOptions::proxy_port_here(),
             },
             reg.commands,
             app.runner.clone(),

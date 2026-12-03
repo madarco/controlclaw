@@ -186,7 +186,7 @@ interface FirewallPanelProps {
    * access and the encrypted disk before Advanced, automatic updates after it). Called with what
    * they need to know about the firewall.
    */
-  settings?: (ctx: FirewallSettingsContext) => { beforeAdvanced?: ReactNode; afterAdvanced?: ReactNode };
+  settings?: (ctx: FirewallSettingsContext) => { beforeAdvanced?: ReactNode; afterAdvanced?: ReactNode; top?: ReactNode };
   /**
    * Rebooting the whole server (the console: Hetzner). Left out where the control plane cannot,
    * and the Restart button then has no menu.
@@ -596,6 +596,8 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
 
   return (
     <div data-testid="firewall-panel">
+      {/* What has to happen before anything else on this page applies (an adopted firewall nobody confirmed yet). */}
+      {extra.top ? <div className="mb-4">{extra.top}</div> : null}
       <PageHead title="Firewall" sub="The protected gateway between your agents and the internet." />
 
       {/* What it is doing right now, and the controls for the box itself. */}
@@ -611,7 +613,7 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
           view.box
             ? [
                 view.box.lastSeenAt ? `Checked in ${ago(view.box.lastSeenAt, now)}` : "Hasn’t checked in yet",
-                ZONE_LABEL[view.box.zone] ?? view.box.zone,
+                view.box.zone ? (ZONE_LABEL[view.box.zone] ?? view.box.zone) : "Your own machine",
               ].join(" · ")
             : null
         }
@@ -820,7 +822,7 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
                         <KV
                           rows={[
                             ["Name", view.box.name, true],
-                            ["Region", `${ZONE_LABEL[view.box.zone] ?? view.box.zone} · ${view.box.serverType.toUpperCase()}`],
+                            ["Region", view.box.zone && view.box.serverType ? `${ZONE_LABEL[view.box.zone] ?? view.box.zone} · ${view.box.serverType.toUpperCase()}` : "Your own machine"],
                             ["Private address", view.box.privateIp ?? "not assigned yet", true],
                             ["Created", now === null ? "…" : new Date(view.box.createdAt).toLocaleString()],
                           ]}
@@ -971,8 +973,8 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* What it costs, then the code. The firewall never gets the first-use shortcut, so the code
-          step always follows this one. */}
+      {/* What it costs, then the code. While nobody is set to get codes the update starts at once
+          (first use), and the dialog says so. */}
       <UpdateConfirmDialog
         open={confirmUpdate}
         busy={starting}
@@ -982,7 +984,25 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
         testId="firewall-update-confirm"
         copy={{
           title: "Update your firewall?",
-          lines: [
+          lines: view.box?.adopted
+            ? [
+                // A firewall on the organization's own machine (docs/plans/byoc.md): its host's update
+                // unit installs the signed release the console names and restarts it, after the firewall's code.
+                <>
+                  Your machine installs the current signed release of the firewall and restarts it. It takes{" "}
+                  <strong className="text-ink">a minute or two</strong>.
+                </>,
+                <>
+                  {view.securedAgents > 0
+                    ? `Your ${view.securedAgents} ${view.securedAgents === 1 ? "agent has" : "agents have"} no internet access while it restarts, because everything they do goes through here.`
+                    : "Agents have no internet access while it restarts, because everything they do goes through here."}{" "}
+                  Your Internet access rules, channel tokens and certificate authority are kept.
+                </>,
+                <>
+                  Your firewall sends a 6-digit code over a channel you already use, and nothing starts until you enter it. While nobody is set to get codes, it starts at once.
+                </>,
+              ]
+            : [
             <>
               This reinstalls the firewall’s software from scratch. It takes{" "}
               <strong className="text-ink">a few minutes</strong>, and the box stops reporting in for most of that. This
@@ -995,9 +1015,9 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
               Your Internet access rules, channel tokens and certificate authority are kept.
             </>,
             <>
-              Your firewall sends a 6-digit code over a channel you already use, and nothing starts until you enter it.
+              Your firewall sends a 6-digit code over a channel you already use, and nothing starts until you enter it. While nobody is set to get codes, it starts at once.
             </>,
-          ],
+              ],
           action: "Update firewall",
         }}
       />

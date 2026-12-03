@@ -17,6 +17,7 @@
 #   <bin>-<arch>-linux-musl, mitm-agent-ui-*   the box binaries and page assets, both architectures,
 #                                              built twice and compared (rust/scripts/release.sh)
 #   controlclaw-firewall-<version>.oci.tar     the image, both platforms (standalone/docker/build.sh)
+#   controlclaw-firewall-<version>.ids         each platform's image id, for an update to check
 #   files-ui.tar.gz                            the pages a brain serves (controlclaw brain install)
 #   controlclaw-<version>.tgz                  the CLI for npm, with the release URL and key stamped in
 #   controlclaw-install-<version>.tar.gz       install.sh and its lib files, with the same stamps
@@ -147,6 +148,27 @@ SOURCE_DATE_EPOCH="$(git -C "$REPO" log -1 --format=%ct)"; export SOURCE_DATE_EP
 echo "==> image"
 CC_IMAGE_OUT="$WORK/image" TAG="$VERSION" "$REPO/standalone/docker/build.sh" --release "$OUT" >/dev/null
 mv "$WORK/image/controlclaw-firewall.oci.tar" "$OUT/controlclaw-firewall-$VERSION.oci.tar"
+# Each platform's image id (its config's digest, what `docker image inspect --format {{.Id}}` says,
+# the same before and after a registry): signed with the rest, so an update from the console takes
+# the image it pulled by tag only when its id is this one (packages/cli/src/adopt.ts).
+python3 - "$OUT/controlclaw-firewall-$VERSION.oci.tar" > "$OUT/controlclaw-firewall-$VERSION.ids" <<'PY'
+import json, sys, tarfile
+t = tarfile.open(sys.argv[1])
+blob = lambda d: json.load(t.extractfile("blobs/sha256/" + d.split(":", 1)[1]))
+def walk(manifests):
+    for m in manifests:
+        if m.get("mediaType", "").endswith(("image.index.v1+json", "manifest.list.v2+json")):
+            yield from walk(blob(m["digest"])["manifests"])
+        elif "platform" in m and m["platform"].get("os") == "linux":
+            yield m["platform"]["architecture"], blob(m["digest"])["config"]["digest"]
+top = json.load(t.extractfile("index.json"))["manifests"]
+for arch, cfg in sorted(set(walk(top))):
+    print(f"linux/{arch} {cfg}")
+# Docker's containerd image store names an image by its index instead (copied as it is, by skopeo).
+for m in top:
+    print(f"index {m['digest']}")
+PY
+[ -s "$OUT/controlclaw-firewall-$VERSION.ids" ] || { echo "no image ids in the OCI archive" >&2; exit 1; }
 
 # The stamps: the release URL and key, in a copy only. The repo's files keep their defaults.
 stamp_cli() {

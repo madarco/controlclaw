@@ -59,6 +59,11 @@ impl CliGateway {
         });
     }
 
+    /// What the last probe found.
+    pub fn up(&self) -> bool {
+        self.up.load(Ordering::Relaxed)
+    }
+
     pub async fn probe(&self) -> bool {
         let up = crate::platform::watchdog::gateway_healthz((self.port)(), super::supervisor::HEALTHZ_TIMEOUT).await;
         self.up.store(up, Ordering::Relaxed);

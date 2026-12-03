@@ -49,6 +49,16 @@ export interface ReleaseOpts {
 }
 
 /**
+ * `install.sh --base-url` for a release the CLI was told to fetch from elsewhere
+ * (`CONTROLCLAW_RELEASE_URL`): install.sh then reads the same files the CLI checked. None for the
+ * default place, which install.sh knows itself.
+ */
+export function installBaseUrlArgs(version: string): string[] {
+  const pattern = process.env.CONTROLCLAW_RELEASE_URL;
+  return pattern ? ["--base-url", pattern.replaceAll("{version}", version).replace(/\/$/, "")] : [];
+}
+
+/**
  * Downloads one asset of this CLI's own release, after checking SHA256SUMS against the release key
  * and the asset against SHA256SUMS. Null when this build has no release to download from (a dev
  * build); throws when the download or a check fails. CONTROLCLAW_RELEASE_URL moves where the files

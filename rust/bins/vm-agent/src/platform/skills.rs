@@ -162,7 +162,6 @@ impl SkillsService {
         }
     }
 
-    #[cfg(test)]
     pub fn with_bin(mut self, bin: &str) -> Self {
         self.bin = bin.into();
         self

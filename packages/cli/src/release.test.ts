@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { releaseVmAgent, verifyMinisign } from "./release.js";
+import { installBaseUrlArgs, releaseVmAgent, verifyMinisign } from "./release.js";
 
 /** A throwaway minisign key, and files signed with it the way `minisign -S` signs them. */
 function minisignKey() {
@@ -101,4 +101,17 @@ test("a bad signature, a bad hash, no signature or another version's stops the d
 
 test("a dev build has no release to download from", async () => {
   assert.equal(await releaseVmAgent({ url: "", pubkey: "" }), null);
+});
+
+test("install.sh is told where the release is only when the CLI was told too", () => {
+  const was = process.env.CONTROLCLAW_RELEASE_URL;
+  try {
+    delete process.env.CONTROLCLAW_RELEASE_URL;
+    assert.deepEqual(installBaseUrlArgs("1.2.3"), []);
+    process.env.CONTROLCLAW_RELEASE_URL = "http://127.0.0.1:8000/{version}/";
+    assert.deepEqual(installBaseUrlArgs("1.2.3"), ["--base-url", "http://127.0.0.1:8000/1.2.3"]);
+  } finally {
+    if (was === undefined) delete process.env.CONTROLCLAW_RELEASE_URL;
+    else process.env.CONTROLCLAW_RELEASE_URL = was;
+  }
 });

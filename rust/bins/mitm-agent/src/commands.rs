@@ -74,6 +74,7 @@ pub type CommandHandler = Arc<dyn Fn(Map<String, Value>) -> BoxFuture<CommandOut
 /// panics is a failed command and not a dead caller. The control channel and a standalone
 /// firewall's local API both run commands through this.
 pub async fn run(handler: CommandHandler, action: &str, payload: Map<String, Value>) -> CommandOutcome {
+    crate::core::adopted::note_command();
     remember(&payload);
     let via = crate::core::requested_via::from_payload(&payload);
     outcome(

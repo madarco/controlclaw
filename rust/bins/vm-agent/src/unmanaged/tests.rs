@@ -183,14 +183,11 @@ async fn unpaired_every_route_is_closed() {
 #[tokio::test]
 async fn the_saas_routes_are_not_there() {
     let a = start(true, 1).await;
-    for path in [
-        "/backup/plan",
-        "/storage",
-        "/skills",
-        "/update",
-        "/health/summary",
-        "/meetings/status",
-    ] {
+    // `GET /update` (an adopted agent's) is there, and says when the machine has no update unit.
+    let (status, body) = call(&a, "GET", "/update", Some(local_token(&a)), None).await;
+    assert_eq!(status, 409, "{body:?}");
+    // `/skills` (the report and switch) is there.
+    for path in ["/backup/plan", "/storage", "/health/summary", "/meetings/status"] {
         let (status, _) = call(&a, "GET", path, Some(local_token(&a)), None).await;
         assert!(status == 401 || status == 404, "{path}: {status}");
     }

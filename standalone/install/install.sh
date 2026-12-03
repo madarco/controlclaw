@@ -26,6 +26,8 @@
 #   --wg-endpoint H[:P]  the address agents reach this machine's WireGuard at (default: this machine's
 #                  address toward the internet, port 51820)
 #   --wg-address A/24    the firewall's tunnel address and network (default 10.77.0.1/24)
+#   --reuse-options      for an update: the --listen, --hostname and WireGuard options of the last
+#                  install (kept in /etc/controlclaw/install.options) for any not given
 #
 # The proxy starts with every request blocked (a rule in the firewall's local database) until you set
 # your rules.
@@ -60,7 +62,7 @@ UFW_WG=0
 
 OTHER_NTP=""
 VERSION="" FROM="" BASE_URL="${CC_RELEASE_URL:-}" SUMS_SHA256="" PUBKEY_FILE="" LISTEN="" PAGE_HOST="" UNINSTALL=0 PURGE=0
-WG=0 WG_ENDPOINT="" WG_ADDRESS=10.77.0.1/24
+WG=0 WG_ENDPOINT="" WG_ADDRESS=10.77.0.1/24 REUSE=0 WG_GIVEN=0 WG_ADDRESS_GIVEN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2:-}"; shift ;;
@@ -70,9 +72,11 @@ while [ $# -gt 0 ]; do
     --pubkey) PUBKEY_FILE="${2:-}"; shift ;;
     --listen) LISTEN="${2:-}"; shift ;;
     --hostname) PAGE_HOST="${2:-}"; shift ;;
-    --wireguard) WG=1 ;;
+    --wireguard) WG=1; WG_GIVEN=1 ;;
     --wg-endpoint) WG_ENDPOINT="${2:-}"; shift ;;
-    --wg-address) WG_ADDRESS="${2:-}"; shift ;;
+    --wg-address) WG_ADDRESS="${2:-}"; WG_ADDRESS_GIVEN=1; shift ;;
+    # An update (controlclaw update, the console's): the options of the last install for any not given.
+    --reuse-options) REUSE=1 ;;
     # From before standalone mode: the firewall agent always runs now.
     --with-agent) echo "install.sh: --with-agent is no longer needed: the firewall agent always runs" >&2 ;;
     --uninstall) UNINSTALL=1 ;;
@@ -123,6 +127,21 @@ if [ -d "$ROOT" ] && [ ! -f "$MARKER" ]; then
   die "$ROOT exists and this script did not make it (no $MARKER): a box our Ansible role manages is updated by the role"
 fi
 for f in firstrun.sh cc-proxy.env mitm-agent.env connector.env dnsmasq.conf; do [ -f "$LIB/$f" ] || die "no $f in $LIB"; done
+# What the last install was given (and found: the proxy's address), read back with --reuse-options so
+# an update keeps WireGuard, the address and the pages' name. Plain NAME=value lines, never sourced;
+# each value is checked below as if it had been typed.
+OPTIONS="$ETC/install.options"
+if [ "$REUSE" = 1 ] && [ -f "$OPTIONS" ] && [ ! -L "$OPTIONS" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      LISTEN) [ -n "$LISTEN" ] || LISTEN="$v" ;;
+      PAGE_HOST) [ -n "$PAGE_HOST" ] || PAGE_HOST="$v" ;;
+      WG) [ "$WG_GIVEN" = 1 ] || { [ "$v" = 1 ] && WG=1; } ;;
+      WG_ENDPOINT) [ -n "$WG_ENDPOINT" ] || WG_ENDPOINT="$v" ;;
+      WG_ADDRESS) [ "$WG_ADDRESS_GIVEN" = 1 ] || WG_ADDRESS="$v" ;;
+    esac
+  done < "$OPTIONS"
+fi
 # shellcheck source=SCRIPTDIR/../lib/firstrun.sh
 . "$LIB/firstrun.sh"
 # The proxy's address: never all of them unless asked.
@@ -239,6 +258,8 @@ id controlclaw >/dev/null 2>&1 || useradd --system --home-dir "$ROOT" --shell /u
 id dnsmasq >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin dnsmasq
 install -d -m 755 "$ROOT" "$ROOT/rust" "$ROOT/standalone" "$ETC"
 touch "$MARKER"
+# The options, for the next run with --reuse-options (an update), root's only.
+( umask 077; printf 'LISTEN=%s\nPAGE_HOST=%s\nWG=%s\nWG_ENDPOINT=%s\nWG_ADDRESS=%s\n' "$LISTEN" "$PAGE_HOST" "$WG" "$WG_ENDPOINT" "$WG_ADDRESS" > "$OPTIONS.tmp" ) && mv -f "$OPTIONS.tmp" "$OPTIONS"
 install -d -m 750 -o controlclaw -g controlclaw "$ROOT/mitm" "$ROOT/mitm/logs" "$ROOT/mitm/ca"
 install -d -m 700 -o controlclaw -g controlclaw "$ROOT/keys" "$ROOT/state"
 install -d -m 700 -o root -g root "$ROOT/connector"
@@ -295,6 +316,7 @@ LimitNOFILE=65536
 MemoryMax=60%
 EnvironmentFile=$ROOT/standalone/cc-proxy.env
 EnvironmentFile=-$ETC/firewall.env
+EnvironmentFile=-$ROOT/keys/adopted.env
 ExecStart=$DEST/cc-proxy --listen $LISTEN:8080$( [ -z "$WG_IP" ] || [ "$LISTEN" = 0.0.0.0 ] || echo " --listen $WG_IP:8080")
 Restart=always
 RestartSec=5
@@ -333,6 +355,7 @@ Environment=HOME=$ROOT
 ${PAIR_PROXY_LINE}EnvironmentFile=$ROOT/standalone/mitm-agent.env
 EnvironmentFile=$ROOT/connector-keys.env
 EnvironmentFile=-$ETC/firewall.env
+EnvironmentFile=-$ROOT/keys/adopted.env
 ExecStart=$DEST/mitm-agent
 Restart=always
 RestartSec=10

@@ -1,7 +1,9 @@
 import { createInterface } from "node:readline";
+import { adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, updateFromRequest } from "./adopt.js";
 import { brainConnect, brainDisconnect, brainInstall, brainStatus } from "./brain.js";
 import { parseArgs } from "node:util";
-import { connect, disconnect, doctor, type Io, realNet, status } from "./commands.js";
+import { connect, disconnect, doctor, type Io, readCode, realNet, status } from "./commands.js";
+import { normalizeCode } from "./pair.js";
 import { type Ask, terminalAsk } from "./menu.js";
 import { open } from "./open.js";
 import { openclawInstall } from "./openclaw-install.js";
@@ -21,9 +23,11 @@ export const USAGE = `controlclaw ${VERSION}
       (install, openclaw install, connect: two containers, the strongest). --here: the firewall next
       to the OpenClaw already here (install, then connect). up --local is up --all.
 
-  controlclaw install [--docker | --host] [--listen <private ip>] [--firewall-image <image>]
+  controlclaw install [--docker | --host] [--listen <private ip>] [--wireguard <public ip>[:port]] [--firewall-image <image>]
       The firewall on this machine: a container (default), or install.sh's systemd units (--host).
       --listen: also for OpenClaw on other machines of your network, at that address. Opens the panel.
+      --wireguard (container): also for OpenClaw on other machines over WireGuard, reached at that
+      address (UDP 51820 unless a port is given); they pair at <that address>:8801.
 
   controlclaw openclaw install [--docker | --host] [--firewall <url>]
       A new OpenClaw here: in Docker (default) or with OpenClaw's own installer as its own user
@@ -39,6 +43,21 @@ export const USAGE = `controlclaw ${VERSION}
 
   controlclaw connect --mode ... --firewall <url> --ca <file> [--firewall-key <pem>] ...
       The same without pairing: the firewall's CA and key by hand.
+
+  controlclaw install --console <url> [--code - | --code-file <file>] [--docker | --host] [--listen <private ip>]
+      The firewall on this machine (or the one here), joined to a ControlClaw console: the console's
+      code, asked for (--code - reads stdin). Prints the firewall's key: check the console shows the
+      same, then press This is my machine there.
+
+  controlclaw connect --firewall <url> --console <url> [--mode ...] ...
+      As connect, for an agent the console added (Add an agent you run): the code is the one the
+      console shows. The vm-agent also reports to the console.
+
+  controlclaw up --all --console <url> [--code - | --code-file <file>]
+      up --all, with the firewall joined to the console and OpenClaw reporting to it.
+
+  controlclaw update --from-request <state folder> --kind firewall-docker|firewall-host|agent
+      Run by the update unit an adopted machine gets: one update, to a signed release.
 
   controlclaw open
       Opens the panel of the firewall on this machine; before the first sign-in, with its setup token.
@@ -133,12 +152,16 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
         "restore-config": { type: "boolean" },
         "capture-only": { type: "boolean" },
         "firewall-image": { type: "string" },
+        wireguard: { type: "string" },
         "openclaw-image": { type: "string" },
         dir: { type: "string" },
         "pages-ui": { type: "string" },
         "pages-name": { type: "string" },
         "gbrain-unit": { type: "string" },
         "gbrain-port": { type: "string" },
+        console: { type: "string" },
+        "from-request": { type: "string" },
+        kind: { type: "string" },
       },
     }));
   } catch (e) {
@@ -151,11 +174,60 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     io.err("--docker or --host, not both.");
     return 2;
   }
+  // `--console`: the console's origin and its code, read before anything is installed.
+  let joining: { origin: string; code: string } | null = null;
+  if (s("console") !== undefined) {
+    if (!["install", "connect", "up"].includes(command ?? "")) {
+      io.err("--console goes with install, connect or up --all.");
+      return 2;
+    }
+    const origin = consoleOrigin(s("console")!);
+    if (!origin) {
+      io.err(`--console: ${CONSOLE_URL_RULE}, not ${s("console")}`);
+      return 2;
+    }
+    if (command === "up" && !(b("all") || b("local"))) {
+      io.err("--console goes with up --all.");
+      return 2;
+    }
+    if (command === "connect" && !s("firewall")) {
+      io.err("connect --console needs --firewall <url>: the firewall's pairing address.");
+      return 2;
+    }
+    // connect reads its own code (the firewall's pairing, made for the console's agent).
+    if (command !== "connect" && (await joinedAlready(sys, origin))) {
+      // Joined this console on an earlier run: no code again, the rest goes on.
+      joining = { origin, code: "" };
+    } else if (command !== "connect") {
+      const code = await readCode(sys, io, { code: s("code"), codeFile: s("code-file") }, "Code from the console: ");
+      if (code === null) return 2;
+      if (!normalizeCode(code)) {
+        io.err("The console's code is 12 letters and digits, like 4F7K-92QD-XM3P.");
+        return 2;
+      }
+      joining = { origin, code };
+    } else {
+      joining = { origin, code: "" };
+    }
+  }
   switch (command) {
+    case "update":
+      if (!s("from-request") || !s("kind")) {
+        io.err("controlclaw update --from-request <state folder> --kind firewall-docker|firewall-host|agent");
+        return 2;
+      }
+      return updateFromRequest(sys, io, s("from-request")!, s("kind")!);
     case "doctor":
       return doctor(sys, io, { json: b("json"), user: s("user"), vmAgent: s("vm-agent") });
-    case "install":
-      return installFirewall(sys, io, { host: b("host"), listen: s("listen"), firewallImage: s("firewall-image"), name: s("name") }, net);
+    case "install": {
+      const installed = await installFirewall(sys, io, { host: b("host"), listen: s("listen"), firewallImage: s("firewall-image"), name: s("name"), ...(s("wireguard") ? { wireguard: s("wireguard") } : {}), ...(joining ? { noOpen: true } : {}) }, net);
+      if (installed !== 0 || !joining) return installed;
+      const fingerprint = await adoptFirewall(sys, io, joining.origin, joining.code);
+      if (!fingerprint) return 1;
+      io.out(`This firewall's key: ${fingerprint}`);
+      io.out("In the console, check it shows the same key, then press This is my machine.");
+      return 0;
+    }
     case "openclaw install":
       return openclawInstall(sys, io, { host: b("host"), firewall: s("firewall"), openclawImage: s("openclaw-image"), dir: s("dir"), name: s("name"), vmAgent: s("vm-agent"), user: s("user") }, net);
     case "connect":
@@ -166,7 +238,8 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
         }
         return connectHere(sys, io, { mode: s("mode"), name: s("name"), user: s("user"), vmAgent: s("vm-agent"), captureOnly: b("capture-only") }, net);
       }
-      return connect(sys, io, {
+    {
+      const connected = await connect(sys, io, {
         mode: s("mode"),
         firewall: s("firewall"),
         ca: s("ca"),
@@ -180,8 +253,11 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
         name: s("name"),
         captureOnly: b("capture-only"),
       }, net);
+      if (connected !== 0 || !joining) return connected;
+      return (await adoptAgent(sys, io, joining.origin, { vmAgentByHand: !!s("vm-agent") })) ? 0 : 1;
+    }
     case "up": {
-      const code = await up(sys, io, ask, net, b, s);
+      const code = await up(sys, io, ask, net, b, s, joining);
       // After a good up only, and only with a person at the terminal.
       if (code === 0) await starPrompt(sys, io, ask);
       return code;
@@ -221,7 +297,7 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
 }
 
 /** `up`: the menu, or what --all or --here picked. */
-async function up(sys: Sys, io: Io, ask: Ask, net: HereNet, b: (k: string) => boolean, s: (k: string) => string | undefined): Promise<number> {
+async function up(sys: Sys, io: Io, ask: Ask, net: HereNet, b: (k: string) => boolean, s: (k: string) => string | undefined, joining: { origin: string; code: string } | null = null): Promise<number> {
   const picked = [b("all") || b("local"), b("here")].filter(Boolean).length;
   if (picked > 1) {
     io.err("up --all or up --here, not both.");
@@ -233,7 +309,7 @@ async function up(sys: Sys, io: Io, ask: Ask, net: HereNet, b: (k: string) => bo
     io.err("up --all starts its own OpenClaw in Docker: leave out --mode.");
     return 2;
   }
-  return upAll(sys, io, { firewallImage: s("firewall-image"), openclawImage: s("openclaw-image"), dir: s("dir"), name: s("name"), vmAgent: s("vm-agent") }, net);
+  return upAll(sys, io, { firewallImage: s("firewall-image"), openclawImage: s("openclaw-image"), dir: s("dir"), name: s("name"), vmAgent: s("vm-agent"), ...(s("wireguard") ? { wireguard: s("wireguard") } : {}), ...(joining ? { console: joining } : {}) }, net);
 }
 
 /** `up` with no flag: the menu, then what was picked. Without a terminal, it asks for a flag. */

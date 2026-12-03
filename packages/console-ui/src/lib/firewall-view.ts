@@ -38,12 +38,46 @@ export type FirewallProvisionView = {
 /** Server-level recovery the Restart button performs while the box is not reporting. */
 export type ServerRecovery = "power_on" | "reboot" | "rebuild";
 
+/**
+ * A firewall the console did not create (docs/plans/byoc.md): it runs on the organization's own
+ * machine, so there is no region, server type or server to power. Absent on the standalone panel.
+ */
+export type FirewallAdoptedView = {
+  level: "limited" | "full";
+  /** An owner or admin said "This is my machine". Until then the firewall gets nothing. */
+  confirmed: boolean;
+  fingerprint: string | null;
+  hostname: string | null;
+  seenFrom: string | null;
+  /** False when `seenFrom` came from a header the console cannot check. */
+  seenFromTrusted: boolean;
+  /** Where browsers reach its pages over HTTPS (a hostname or IPv4 address). */
+  pagesAddress: string | null;
+  install: "docker" | "host" | null;
+  version: string | null;
+  updater: boolean;
+  /**
+   * The firewall sends a confirmation code before an update of itself or of an agent it paired
+   * (`adopted_update_code`). False on an older firewall (Rust 1.10.0 and before): Update is off until it is updated on its machine. Null until the firewall has said which it is.
+   */
+  updateCode: boolean | null;
+  /** Paid time ended: the firewall takes no changes, so Update is off. */
+  updatesUnpaid: boolean;
+  /** Agents the firewall paired itself that were not added because of the plan's limit. */
+  notAdded: number;
+  /** Agents you run behind it: Remove this firewall removes them with it, or is refused. */
+  agents: number;
+};
+
 export type FirewallBoxView = {
   id: string;
   name: string;
   status: string;
-  zone: string;
-  serverType: string;
+  /** Null on an adopted firewall. */
+  zone: string | null;
+  serverType: string | null;
+  /** Set on an adopted firewall (the console only). */
+  adopted?: FirewallAdoptedView | null;
   privateIp: string | null;
   createdAt: string;
   lastSeenAt: string | null;
@@ -113,7 +147,7 @@ export type FirewallUpdateChangeView = {
   id: string;
   vmId: string;
   summary: string;
-  status: "queued" | "awaiting_code" | "applied" | "failed" | "expired" | "cancelled";
+  status: "queued" | "awaiting_code" | "running" | "applied" | "failed" | "expired" | "cancelled";
   tofu: boolean;
   sentVia: string | null;
   attemptsLeft: number | null;

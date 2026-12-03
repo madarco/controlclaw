@@ -1,0 +1,36 @@
+name: cp POST /adopt (a firewall the console did not create joins with a code)
+agent: control-plane
+endpoint: /adopt
+scope: saas-only
+# The console harness seeds a waiting firewall code for the org (`adopt_code`, 10 minutes).
+# The proof below is HMAC-SHA256("4F7K92QDXM3P", "cc-adopt-v1 request\n" + request), made once by hand.
+seed:
+  adopt_code: 4F7K-92QD-XM3P
+steps:
+  - name: a body that is not one
+    request: {method: POST, path: /api/vm-agent/adopt, json: {nothing: true}}
+    expect: {status: 400, json: {error: $string}}
+  - name: a proof no waiting code made
+    request:
+      method: POST
+      path: /api/vm-agent/adopt
+      json:
+        request: '{"v":1,"nonce":"abababababababababababababababababababababababababababababababab","role":"mitm","public_key":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7hKSCmVKVi6b+2K2NO9QQTNESbxXgv4bBZcoyKjaKec=\n-----END PUBLIC KEY-----\n","ca_fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","facts":{"hostname":"fw-office","os":"linux","arch":"x86_64","version":"0.0.0-dev","install":"docker","standalone":false}}'
+        proof: "0000000000000000000000000000000000000000000000000000000000000000"
+    expect: {status: 401, json: {error: $string}}
+  - name: the firewall joins with the code
+    request:
+      method: POST
+      path: /api/vm-agent/adopt
+      json:
+        request: '{"v":1,"nonce":"abababababababababababababababababababababababababababababababab","role":"mitm","public_key":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7hKSCmVKVi6b+2K2NO9QQTNESbxXgv4bBZcoyKjaKec=\n-----END PUBLIC KEY-----\n","ca_fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","facts":{"hostname":"fw-office","os":"linux","arch":"x86_64","version":"0.0.0-dev","install":"docker","standalone":false}}'
+        proof: "5ca05b413bccc80fcb8e49add73b58aa1da3c9c2788bb931808ca32f113f2c3a"
+    expect: {status: 200, json: {adoption: $string, mac: $string}}
+  - name: the same code again is spent
+    request:
+      method: POST
+      path: /api/vm-agent/adopt
+      json:
+        request: '{"v":1,"nonce":"abababababababababababababababababababababababababababababababab","role":"mitm","public_key":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7hKSCmVKVi6b+2K2NO9QQTNESbxXgv4bBZcoyKjaKec=\n-----END PUBLIC KEY-----\n","ca_fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","facts":{"hostname":"fw-office","os":"linux","arch":"x86_64","version":"0.0.0-dev","install":"docker","standalone":false}}'
+        proof: "5ca05b413bccc80fcb8e49add73b58aa1da3c9c2788bb931808ca32f113f2c3a"
+    expect: {status: 401, json: {error: $string}}

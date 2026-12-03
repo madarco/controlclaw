@@ -51,7 +51,7 @@ export async function doctor(sys: Sys, io: Io, opts: { json?: boolean; user?: st
  * The pairing code, kept off the command line (any user can read another's in /proc): asked for,
  * read from stdin (`--code -`) or from `--code-file`. `--code <code>` is refused.
  */
-async function readCode(sys: Sys, io: Io, o: ConnectOpts): Promise<string | null> {
+export async function readCode(sys: Sys, io: Io, o: Pick<ConnectOpts, "code" | "codeFile">, prompt = "Pairing code from the firewall (mitm-agent pair-code): "): Promise<string | null> {
   if (o.codeFile) {
     const text = sys.read(o.codeFile);
     if (text === null) {
@@ -65,7 +65,7 @@ async function readCode(sys: Sys, io: Io, o: ConnectOpts): Promise<string | null
     io.err("Not on the command line: every user of this machine can read it while connect runs. Leave out --code and type the code when asked, or use --code - (stdin) or --code-file <file>.");
     return null;
   }
-  const typed = io.ask ? await io.ask(o.code === "-" ? "" : "Pairing code from the firewall (mitm-agent pair-code): ") : null;
+  const typed = io.ask ? await io.ask(o.code === "-" ? "" : prompt) : null;
   if (!typed?.trim()) {
     io.err("No pairing code: type it when asked, or pass --code - (stdin) or --code-file <file>.");
     return null;
@@ -242,7 +242,7 @@ async function connectWith(sys: Sys, io: Io, o: ConnectOpts, net: PairNet, tmp: 
       // to it is local, so the source is its address). Never across a network in clear.
       sameHost = (net.sameMachine ?? onThisMachine)(ip, source);
       const agentListen = withAgent && !wgKeys && sameHost ? `${source}:${AGENT_PORT}` : undefined;
-      paired = await pair(base.toString(), code, { publicKey: keypair.publicPem, name: o.name ?? hostname(), source, unpairSecret, wgPublicKey: wgKeys?.publicKey, agentListen }, net.post);
+      paired = await pair(base.toString(), code, { publicKey: keypair.publicPem, name: o.name ?? hostname(), source, unpairSecret, wgPublicKey: wgKeys?.publicKey, agentListen, mode: mode.name }, net.post);
       reach = paired.wg
         ? { listen: `${paired.wg.address}:${REMOTE_AGENT_PORT}`, allowFrom: [paired.wg.firewallAddress] }
         : agentListen ? { listen: agentListen, allowFrom: [paired.callsFrom ?? ip] } : undefined;

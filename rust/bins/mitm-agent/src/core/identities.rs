@@ -133,7 +133,13 @@ pub struct Agents {
     learn: tokio::sync::Mutex<Learn>,
     /// A standalone firewall: calls go to each agent's `agent_addr`, the vm-agent itself.
     direct: std::sync::atomic::AtomicBool,
+    /// An adopted firewall: where an agent paired with this firewall is, from its own pairing record
+    /// (`local.db`), never from the control plane's map (docs/plans/byoc.md).
+    paired: RwLock<Option<PairedAddr>>,
 }
+
+/// The address an agent paired at, by its id (`adopted`).
+pub type PairedAddr = Arc<dyn Fn(&str) -> Option<std::net::SocketAddrV4> + Send + Sync>;
 
 /// `LEARN_GAP_MS`: a call to an unknown agent looks at the map at most this often.
 const LEARN_GAP: Duration = Duration::from_secs(3);
@@ -148,6 +154,7 @@ impl Default for Agents {
             listeners: RwLock::new(Vec::new()),
             learn: tokio::sync::Mutex::new(Learn { at: None }),
             direct: std::sync::atomic::AtomicBool::new(false),
+            paired: RwLock::new(None),
         }
     }
 }
@@ -222,9 +229,22 @@ impl Agents {
         self.direct.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// An adopted firewall's own record of where its paired agents are.
+    pub fn set_paired(&self, f: PairedAddr) {
+        if let Ok(mut p) = self.paired.write() {
+            *p = Some(f);
+        }
+    }
+
     /// Where a call to a box's vm-agent goes: on a standalone firewall the map's `agent_addr`
-    /// (an `ip:port`), else its hostname over HTTPS ([`Self::host_for`]).
+    /// (an `ip:port`); on an adopted one, the address an agent paired at, by this firewall's own
+    /// record (an `agent_addr` from the console is not trusted for this); else its hostname over
+    /// HTTPS ([`Self::host_for`]).
     pub fn route_for(&self, vm_id: &str) -> Option<AgentRoute> {
+        let paired = self.paired.read().ok().and_then(|p| p.clone());
+        if let Some(addr) = paired.and_then(|f| f(vm_id)) {
+            return Some(AgentRoute::direct(addr));
+        }
         if self.direct.load(std::sync::atomic::Ordering::SeqCst) {
             let addr = self
                 .browser

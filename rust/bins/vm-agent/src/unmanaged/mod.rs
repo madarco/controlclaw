@@ -25,6 +25,7 @@ pub mod config;
 pub mod copy_out;
 pub mod discover;
 pub mod offline;
+pub mod reports;
 pub mod restart;
 pub mod supervisor;
 
@@ -38,6 +39,8 @@ pub struct Unmanaged {
     pub path: PathBuf,
     /// The agent's own files (`file.state_dir`, resolved).
     pub state_dir: PathBuf,
+    /// Where update requests and answers go (`file.update_dir`, else `state_dir`).
+    pub update_dir: PathBuf,
     pub install: RwLock<Install>,
     /// The CLI gateway and its write queue, once the agent listens and found a CLI.
     pub gateway: OnceLock<Arc<cli_gateway::CliGateway>>,
@@ -49,10 +52,12 @@ pub struct Unmanaged {
 impl Unmanaged {
     pub fn new(file: AgentFile, path: PathBuf, home: &std::path::Path, install: Install) -> Self {
         let state_dir = file.state_dir(home);
+        let update_dir = file.update_dir(home);
         Self {
             file,
             path,
             state_dir,
+            update_dir,
             install: RwLock::new(install),
             gateway: OnceLock::new(),
             writer: OnceLock::new(),
@@ -151,6 +156,8 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
                     "gateway": { "connected": answers },
                     "install": um.install(),
                     "firewall": um.firewall(),
+                    "adopted": um.file.console_origin().is_some(),
+                    "update": reports::last_update(&um.update_dir),
                 }),
             )
         }
@@ -187,6 +194,38 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
         });
     }
 
+    // An adopted agent's update: asked of this machine's update unit (`reports.rs`).
+    let u = um.clone();
+    // A GET, as the console asks a created agent (`CONTROL_PLANE_ROUTES`): to the newest release.
+    router.exact(stages::CONSOLE, Method::GET, "/update", move |req, _| {
+        let um = u.clone();
+        // `?version=` from the firewall's `agent.call` (the console's release); else the newest.
+        let version = req.uri().query().and_then(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .find(|(k, _)| k == "version")
+                .map(|(_, v)| v.into_owned())
+        });
+        async move {
+            let body = version.map_or(serde_json::Value::Null, |v| j!({ "version": v }));
+            let (status, answer) = reports::request_update(&um.update_dir, &body);
+            json(status, &answer)
+        }
+    });
+    // OpenClaw's skills: what it can see, on or off, and removing one the directory installed.
+    // Installing one from the console needs the template runner, which this mode does not have.
+    if let Some(p) = app.contracts.platform.get() {
+        let deps = crate::platform::common::Deps::of(app);
+        let bin = deps.bin.clone();
+        let _ = p.skills.set(Arc::new(
+            crate::platform::skills::SkillsService::new(
+                deps,
+                app.config.home.clone(),
+                crate::platform::skill_files::notes_place(),
+            )
+            .with_bin(&bin),
+        ));
+    }
+    crate::platform::skills::register(router, app);
     crate::platform::llm::register(router, app);
     crate::platform::channels::register(router, app);
     crate::platform::search::register(router, app);
@@ -704,6 +743,7 @@ pub fn start(app: &Arc<App>) {
     let _ = um.writer.set(Arc::new(ConfigWriter::new(gw.clone())));
     let _ = um.gateway.set(gw.clone());
     start_approvals(app, &um);
+    reports::start(app, &um, &gw);
     let (a, u) = (Arc::downgrade(app), Arc::downgrade(&um));
     tokio::spawn(async move {
         let mut every = tokio::time::interval(LOOK_AGAIN);

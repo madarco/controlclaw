@@ -27,6 +27,7 @@ pub fn routes() -> Vec<Route> {
                     address: b.address.as_deref(),
                     replace: b.replace,
                     role: b.role.as_deref(),
+                    agent_id: None,
                 };
                 pairing::create_code(&c.db, &f)
                     .map(|code| Reply::ok(&code))

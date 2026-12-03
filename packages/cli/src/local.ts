@@ -45,6 +45,8 @@ export function firewallService(o: {
   forwards?: { port: number; to: string }[];
   /** More ports it publishes on this machine: `spec` as Compose takes it, and what it is. */
   publish?: { spec: string; what: string }[];
+  /** WireGuard for agents on other machines (`install --wireguard`): reached at `host:port`. */
+  wireguard?: { host: string; port: number };
 }): string[] {
   const fw = o.agents ? FW_AGENTS_IP : FW_OUTSIDE_IP;
   const env = (k: string, v: string) => `      ${k}: ${q(v)}`;
@@ -72,6 +74,10 @@ export function firewallService(o: {
     env("CC_FORWARD_BIND", FW_OUTSIDE_IP),
     env("INGRESS_BIND", FW_OUTSIDE_IP),
     env("CONNECTOR_GATE_BIND", o.gate),
+    // WireGuard (the entrypoint's CC_WIREGUARD): agents on other machines pair over HTTP at the
+    // public address, then reach the proxy, DNS and gates only through the tunnel.
+    ...(o.wireguard ? [env("CC_WIREGUARD", "1"), env("WG_ENDPOINT", `${o.wireguard.host}:${o.wireguard.port}`)] : []),
+    ...(o.wireguard ? ["    cap_add:", "      - NET_ADMIN"] : []),
     "    volumes:",
     "      - firewall:/opt/controlclaw",
     "    tmpfs:",
@@ -86,6 +92,12 @@ export function firewallService(o: {
     `      - ${q("127.0.0.1:8790:8790")} # the firewall's pages and webhooks`,
     `      - ${q("127.0.0.1:8803:8803")} # the brain's pages`,
     ...(o.publish ?? []).map((p) => `      - ${q(p.spec)} # ${p.what}`),
+    ...(o.wireguard
+      ? [
+          `      - ${q(`${o.wireguard.host}:${o.wireguard.port}:${o.wireguard.port}/udp`)} # WireGuard, for agents on other machines`,
+          `      - ${q(`${o.wireguard.host}:8801:8801`)} # pairing, for agents on other machines (before the tunnel)`,
+        ]
+      : []),
   ];
 }
 

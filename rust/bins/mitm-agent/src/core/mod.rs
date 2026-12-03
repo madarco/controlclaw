@@ -16,6 +16,9 @@ use crate::app::{App, Registry};
 use crate::stages;
 
 pub mod activity;
+pub mod adopt_cmd;
+pub mod adopted;
+pub mod adopted_update;
 // Also used by later groups (C3-C6), W4 and W5.
 #[allow(dead_code)]
 pub mod access;
@@ -299,6 +302,7 @@ pub fn register(reg: &mut Registry, app: &Arc<App>) {
     register_webhooks(reg, app, &core);
     register_controls(reg, app, &core);
 
+    adopted::register(reg, &core);
     let health = core.health.clone();
     reg.commands.handle("health.probe", move |p| {
         let health = health.clone();
@@ -1359,6 +1363,8 @@ pub async fn start(app: &Arc<App>) {
     }));
     // Before any call signed with the key (the sync, the CA).
     keys::register_public_key(&app.config.keys_dir, &app.http).await;
+    // An adopted firewall: its pairing endpoint, and the rules a former standalone one brings.
+    adopted::start(app).await;
     if let Err(e) = core.sync.run().await {
         // Fail closed: a stale or empty config is not left silently; it is said.
         if core.env.sync_once {

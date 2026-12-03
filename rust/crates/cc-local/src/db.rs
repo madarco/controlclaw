@@ -172,6 +172,18 @@ CREATE TABLE rule_hourly (
     r#"
 ALTER TABLE pairing_codes ADD COLUMN role TEXT NOT NULL DEFAULT 'openclaw';
 "#,
+    // An adopted firewall (docs/plans/byoc.md): the console names the agent a code is for, and the
+    // agent says how it is captured. A standalone firewall leaves both empty.
+    r#"
+ALTER TABLE pairing_codes ADD COLUMN agent_id TEXT;  -- the console's id for the agent, when it gave one
+ALTER TABLE agents ADD COLUMN mode TEXT;             -- docker, host, remote or proxy, as the agent said
+-- Agents the console unpaired: their ids are not paired again with a console's code, only with one
+-- made on the firewall (`pair-code --agent-id <id> --replace`), so a console cannot take one over.
+CREATE TABLE retired_agents (
+    vm_id TEXT PRIMARY KEY,
+    retired_at INTEGER NOT NULL
+);
+"#,
 ];
 
 /// "Every other site: Block": a rule after every other (`*`, block). A new firewall has none, so

@@ -99,6 +99,7 @@ async fn heartbeat_runs_commands_and_reports_them() {
             agent_version: "0.1.0".into(),
             service: "controlclaw-mitmproxy".into(),
             action_timeout: Duration::from_secs(5),
+            proxy_port: None,
         },
         commands,
         a.runner.clone(),

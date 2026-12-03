@@ -110,6 +110,57 @@ pub struct NewCode {
     pub replace: bool,
     pub expires_at: i64,
     pub role: String,
+    /// Only a console names one (an adopted firewall); the panel's API never shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub agent_id: Option<String>,
+}
+
+/// Whether an agent id is paired, or was retired by the console ([`retire`]).
+pub fn id_taken(c: &rusqlite::Connection, vm_id: &str) -> rusqlite::Result<bool> {
+    let paired: bool = c
+        .query_row("SELECT 1 FROM agents WHERE vm_id = ?1", [vm_id], |_| Ok(()))
+        .optional()?
+        .is_some();
+    let retired: bool = c
+        .query_row("SELECT 1 FROM retired_agents WHERE vm_id = ?1", [vm_id], |_| Ok(()))
+        .optional()?
+        .is_some();
+    Ok(paired || retired)
+}
+
+/// The console unpairs an agent: its record and its waiting codes go, and its id is kept as
+/// retired, so only a code made on the firewall pairs a machine under it again. Whether it was there.
+/// The ids kept as retired, at most: the oldest go first beyond it (an id dropped from the list can
+/// be paired again with a console's code, as before it was retired).
+pub const RETIRED_MAX: i64 = 10_000;
+
+pub fn retire(db: &Db, vm_id: &str) -> Result<bool, String> {
+    if !valid_agent_id(vm_id) {
+        return Err(format!("vmId: letters, digits, _ and -, at most 64, not {vm_id:?}"));
+    }
+    let mut c = db.lock();
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let removed = tx
+        .execute(
+            "DELETE FROM agents WHERE vm_id = ?1 AND role IN ('openclaw', 'gbrain')",
+            [vm_id],
+        )
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM pairing_codes WHERE agent_id = ?1", [vm_id])
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT OR REPLACE INTO retired_agents (vm_id, retired_at) VALUES (?1, ?2)",
+        params![vm_id, now_s()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM retired_agents WHERE vm_id NOT IN (SELECT vm_id FROM retired_agents ORDER BY retired_at DESC, vm_id LIMIT ?1)",
+        [RETIRED_MAX],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(removed > 0)
 }
 
 /// What the admin says about the agent a code is for.
@@ -126,7 +177,18 @@ pub struct CodeFor<'a> {
     pub replace: bool,
     /// `openclaw` (default) or `gbrain`.
     pub role: Option<&'a str>,
+    /// The id the agent gets, when a console names it (an adopted firewall, docs/plans/byoc.md).
+    /// Left out, pairing makes one. Letters, digits, `_` and `-`, at most 64.
+    pub agent_id: Option<&'a str>,
 }
+
+/// An id a console may name an agent by: as the console's own ids.
+fn valid_agent_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// How the agent's traffic reaches the firewall, as the agent says (`controlclaw connect --mode`).
+pub const MODES: &[&str] = &["docker", "host", "remote", "proxy"];
 
 /// What a code can pair.
 pub const ROLES: &[&str] = &["openclaw", "gbrain"];
@@ -146,6 +208,22 @@ pub fn create_code(db: &Db, f: &CodeFor) -> Result<NewCode, String> {
     let role = f.role.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("openclaw");
     if !ROLES.contains(&role) {
         return Err(format!("role: openclaw or gbrain, not {role}"));
+    }
+    let agent_id = f.agent_id.map(str::trim).filter(|a| !a.is_empty());
+    if let Some(a) = agent_id
+        && !valid_agent_id(a)
+    {
+        return Err(format!("agent_id: letters, digits, _ and -, at most 64, not {a}"));
+    }
+    // An id paired already, or one the console unpaired, is paired again only with `replace`,
+    // which only a code made on the firewall carries: a console cannot take an agent's place.
+    if let Some(a) = agent_id
+        && !f.replace
+        && id_taken(&db.lock(), a).map_err(|e| e.to_string())?
+    {
+        return Err(format!(
+            "{a} is paired with this firewall already, or was unpaired by the console. To pair a machine as {a} again, unpair it from that machine (controlclaw disconnect), or run on the firewall: mitm-agent pair-code --agent-id {a} --replace"
+        ));
     }
     let ttl = f.ttl_min.unwrap_or(TTL_DEFAULT_MIN);
     if !(1..=TTL_MAX_MIN).contains(&ttl) {
@@ -182,8 +260,8 @@ pub fn create_code(db: &Db, f: &CodeFor) -> Result<NewCode, String> {
     let code = new_code();
     let expires_at = now + ttl * 60;
     c.execute(
-        "INSERT INTO pairing_codes (code, name, address, replace, created_at, expires_at, role) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![normalize(&code), name, address, f.replace, now, expires_at, role],
+        "INSERT INTO pairing_codes (code, name, address, replace, created_at, expires_at, role, agent_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![normalize(&code), name, address, f.replace, now, expires_at, role, agent_id],
     )
     .map_err(|e| e.to_string())?;
     Ok(NewCode {
@@ -194,6 +272,7 @@ pub fn create_code(db: &Db, f: &CodeFor) -> Result<NewCode, String> {
         replace: f.replace,
         expires_at,
         role: role.to_string(),
+        agent_id: agent_id.map(str::to_string),
     })
 }
 
@@ -277,6 +356,10 @@ pub struct PairRequest {
     /// must be what the code was made for.
     #[serde(default)]
     pub role: Option<String>,
+    /// How the agent's traffic reaches the firewall: `docker`, `host`, `remote` or `proxy`
+    /// ([`MODES`]). Recorded with the agent, for the console's egress line; nothing depends on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Where the firewall calls an agent's vm-agent when pairing does not say.
@@ -524,6 +607,11 @@ impl PairService {
         if !ROLES.contains(&role) {
             return Err(refuse(400, "role: openclaw or gbrain"));
         }
+        let mode = match req.mode.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(m) if MODES.contains(&m) => Some(m.to_string()),
+            Some(_) => return Err(refuse(400, "mode: docker, host, remote or proxy")),
+        };
         let unpair = match req.unpair_sha256.as_deref() {
             Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => Some(h.to_ascii_lowercase()),
             Some(_) => return Err(refuse(400, "unpair_sha256: 32 bytes, hex")),
@@ -557,13 +645,31 @@ impl PairService {
                 "This request came over IPv6: make a code with the agent's IPv4 address (pair-code --address).".into(),
             ),
         };
-        type CodeRow = (i64, String, Option<String>, Option<String>, bool, String);
+        type CodeRow = (
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+            bool,
+            String,
+            Option<String>,
+        );
         let codes: Vec<CodeRow> = {
             let mut q = tx
-                .prepare("SELECT id, code, name, address, replace, role FROM pairing_codes WHERE expires_at > ?1")
+                .prepare(
+                    "SELECT id, code, name, address, replace, role, agent_id FROM pairing_codes WHERE expires_at > ?1",
+                )
                 .map_err(internal)?;
             q.query_map([now], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
             })
             .map_err(internal)?
             .collect::<rusqlite::Result<_>>()
@@ -576,7 +682,7 @@ impl PairService {
                 found = Some(row);
             }
         }
-        let Some((code_id, code, code_name, code_address, replace, code_role)) = found else {
+        let Some((code_id, code, code_name, code_address, replace, code_role, code_agent_id)) = found else {
             return Err(refuse(
                 401,
                 "No waiting pairing code matches. Check the code, or make a new one: it works once and expires.",
@@ -603,6 +709,20 @@ impl PairService {
                     "This code is for an agent, not the brain: make one with pair-code --role gbrain.",
                 )
             };
+            return Err(spend(tx, r));
+        }
+        // Checked again at pairing: two codes made for one id before either was used must not let
+        // the second machine take the first one's place.
+        if let Some(a) = &code_agent_id
+            && !replace
+            && id_taken(&tx, a).map_err(internal)?
+        {
+            let r = refuse(
+                409,
+                format!(
+                    "{a} is paired with this firewall already. Unpair it from its machine first, or make a code on the firewall with pair-code --agent-id {a} --replace."
+                ),
+            );
             return Err(spend(tx, r));
         }
         let info = (self.info)().map_err(|e| {
@@ -677,7 +797,10 @@ impl PairService {
         {
             return Err(spend(tx, refuse(409, e)));
         }
-        let agent_id = format!("agent_{}", hex::encode(rand::random::<[u8; 8]>()));
+        // The console's id when it named one (an adopted firewall); pairing that id again replaces it.
+        let agent_id = code_agent_id
+            .clone()
+            .unwrap_or_else(|| format!("agent_{}", hex::encode(rand::random::<[u8; 8]>())));
         // The admin's name for the code first, then the machine's.
         let name = code_name.or(name).unwrap_or_else(|| agent_id.clone());
         // One agent per address: the proxy names traffic by its source address alone.
@@ -685,10 +808,15 @@ impl PairService {
             let mut q = tx
                 .prepare("SELECT vm_id FROM agents WHERE private_ip = ?1 AND role <> 'mitm'")
                 .map_err(internal)?;
-            q.query_map([&address], |r| r.get(0))
+            let at: Vec<String> = q
+                .query_map([&address], |r| r.get(0))
                 .map_err(internal)?
                 .collect::<rusqlite::Result<_>>()
-                .map_err(internal)?
+                .map_err(internal)?;
+            // The console's agent pairing again from where it was is itself, not another agent.
+            at.into_iter()
+                .filter(|v| code_agent_id.as_deref() != Some(v.as_str()))
+                .collect()
         };
         if !replaced.is_empty() && !replace {
             let r = refuse(
@@ -728,14 +856,20 @@ impl PairService {
             [&address],
         )
         .map_err(internal)?;
+        if code_agent_id.is_some() {
+            tx.execute("DELETE FROM agents WHERE vm_id = ?1 AND role <> 'mitm'", [&agent_id])
+                .map_err(internal)?;
+            tx.execute("DELETE FROM retired_agents WHERE vm_id = ?1", [&agent_id])
+                .map_err(internal)?;
+        }
         for old in &brains {
             tx.execute("DELETE FROM agents WHERE vm_id = ?1", [old])
                 .map_err(internal)?;
         }
         let replaced: Vec<String> = replaced.into_iter().chain(brains).collect();
         tx.execute(
-            "INSERT INTO agents (vm_id, role, name, private_ip, public_key, created_at, paired_at, unpair_sha256, wg_public_key, agent_addr) VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
-            params![agent_id, name, address, req.agent_public_key.trim(), now, unpair, wg_key, listen.map(|a| a.to_string()), role],
+            "INSERT INTO agents (vm_id, role, name, private_ip, public_key, created_at, paired_at, unpair_sha256, wg_public_key, agent_addr, mode) VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?10)",
+            params![agent_id, name, address, req.agent_public_key.trim(), now, unpair, wg_key, listen.map(|a| a.to_string()), role, mode],
         )
         .map_err(internal)?;
         tx.execute("DELETE FROM pairing_codes WHERE id = ?1", [code_id])

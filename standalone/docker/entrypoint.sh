@@ -98,8 +98,12 @@ cc_write_connector_origin "$ROOT/connector-origin.env" "${LOCAL_PANEL_URL:-}" "$
 start open-connector connector "$LIB/connector.env $ROOT/connector-keys.env $ROOT/connector-origin.env" sh -c 'cd /app && exec node src/server/index.ts'
 # The proxy's tenant is the agent's organization (local unless ORG_ID is set), unless set itself.
 [ -n "${MITM_TENANT:-}" ] || [ -z "${ORG_ID:-}" ] || export MITM_TENANT="$ORG_ID"
-start cc-proxy controlclaw "$LIB/cc-proxy.env" "$LIB/cc-proxy" --listen "0.0.0.0:${CC_PROXY_PORT:-8080}"
-start mitm-agent controlclaw "$LIB/mitm-agent.env $ROOT/connector-keys.env" "$LIB/mitm-agent"
+# A firewall that joined a console (mitm-agent adopt, docs/plans/byoc.md): the console's settings,
+# read first so they win over the standalone defaults. What the caller set (docker run -e) still wins.
+ADOPTED=""
+[ -f "$ROOT/keys/adopted.env" ] && ADOPTED="$ROOT/keys/adopted.env" && echo "[controlclaw] adopted by a console: the firewall agent runs with its settings ($ADOPTED)"
+start cc-proxy controlclaw "$ADOPTED $LIB/cc-proxy.env" "$LIB/cc-proxy" --listen "0.0.0.0:${CC_PROXY_PORT:-8080}"
+start mitm-agent controlclaw "$ADOPTED $LIB/mitm-agent.env $ROOT/connector-keys.env" "$LIB/mitm-agent"
 # The agents' DNS, on the container's addresses: who reaches it is the port publishing's choice, so
 # with compose's CC_LISTEN on a public address (or all of them) it would answer the whole internet,
 # and Docker's published ports go around a host firewall. Not started there unless CC_DNS_PUBLIC=1.

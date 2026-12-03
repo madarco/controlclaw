@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomBytes } from "node:crypto";
+import { chmodSync, chownSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 /**
  * Everything the CLI does to the machine goes through this: commands (argv only, never a shell
@@ -54,9 +55,18 @@ export interface Sys {
   /** The file a path ends at, links followed; the path itself when it does not exist. */
   realpath(path: string): string;
   remove(path: string): void;
+  /** Removes one file or link (never what a link points at, never a folder); nothing when absent. */
+  unlinkFile(path: string): void;
   /** Removes a folder only when it is empty. */
   removeEmptyDir(path: string): void;
   exists(path: string): boolean;
+  /**
+   * In a folder someone else owns, as root: a new file (O_EXCL, O_NOFOLLOW) renamed over `path`, so a
+   * link put there is replaced, never followed.
+   */
+  writeNoFollow(path: string, data: string, mode?: number): void;
+  /** A regular file of at most `max` bytes, not through a link; null otherwise. */
+  readNoFollow(path: string, max: number): string | null;
   euid: number;
   env: Record<string, string | undefined>;
 }
@@ -125,6 +135,13 @@ export function realSys(): Sys {
     remove(path) {
       rmSync(path, { force: true, recursive: true });
     },
+    unlinkFile(path) {
+      try {
+        unlinkSync(path);
+      } catch {
+        /* absent, or a folder: left alone */
+      }
+    },
     stat(path) {
       try {
         const s = statSync(path);
@@ -179,6 +196,34 @@ export function realSys(): Sys {
     exists(path) {
       return existsSync(path);
     },
+    writeNoFollow(path, data, mode = 0o644) {
+      const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(8).toString("hex")}`);
+      const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+      try {
+        writeSync(fd, data);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, path);
+    },
+    readNoFollow(path, max) {
+      let fd: number;
+      try {
+        fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      } catch {
+        return null;
+      }
+      try {
+        const st = fstatSync(fd);
+        if (!st.isFile() || st.size > max) return null;
+        const buf = Buffer.alloc(st.size);
+        const n = readSync(fd, buf, 0, st.size, 0);
+        return buf.subarray(0, n).toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+    },
   };
   return sys;
 }
@@ -221,6 +266,11 @@ export class FakeSys implements Sys {
     for (const k of [...this.files.keys()]) if (k === path || k.startsWith(`${path}/`)) this.files.delete(k);
   }
 
+  unlinkFile(path: string): void {
+    if (this.links.delete(path)) return;
+    if (!this.files.has(`${path}/`)) this.files.delete(path);
+  }
+
   modes = new Map<string, { mode: number; uid: number; gid: number }>();
   links = new Map<string, string>();
 
@@ -257,6 +307,18 @@ export class FakeSys implements Sys {
 
   realpath(path: string): string {
     return this.links.get(path) ?? path;
+  }
+
+  /** A link at `path` is replaced by the file, as a rename does; its target is not touched. */
+  writeNoFollow(path: string, data: string, mode = 0o644): void {
+    this.links.delete(path);
+    this.write(path, data, { mode });
+  }
+
+  readNoFollow(path: string, max: number): string | null {
+    if (this.links.has(path)) return null;
+    const v = this.files.get(path);
+    return v === undefined || Buffer.byteLength(v) > max ? null : v;
   }
 
   removeEmptyDir(path: string): void {

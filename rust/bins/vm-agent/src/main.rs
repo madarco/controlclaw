@@ -211,6 +211,8 @@ fn startup_paired(
     if let Err(e) = keys::ensure_session_secret(&state) {
         die(&format!("Failed to prepare the session secret: {e}"));
     }
+    // An adopted agent's box token names its id, and its reports go to the console (`reports.rs`).
+    unmanaged::reports::prepare(&state, file);
     let keys = KeysDir::new(&state);
     let http = HttpClient::new(true).unwrap_or_else(|e| die(&format!("http client: {e}")));
     tracing::info!("[unmanaged] config {}, state {}", path.display(), state.display());

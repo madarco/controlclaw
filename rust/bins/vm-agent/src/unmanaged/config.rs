@@ -35,6 +35,33 @@ pub struct AgentFile {
     /// `"mode": "brain"` only: how this agent reaches the GBrain it serves.
     #[serde(default)]
     pub gbrain: Option<BrainHints>,
+    /// An agent adopted by a console (`controlclaw connect --console`, docs/plans/byoc.md): where it
+    /// sends what a created agent sends (its tools and runs ledger, its metrics), signed with its own
+    /// key under `agent_id`. Nothing calls it from there: the console reaches it through the firewall.
+    #[serde(default)]
+    pub console: Option<Console>,
+    /// Where update requests and their answers go (`controlclaw connect --console` sets a folder root
+    /// owns, `/var/lib/controlclaw/agent-update`, that only this agent's group writes in). Default
+    /// `state_dir`, as before.
+    #[serde(default)]
+    pub update_dir: Option<PathBuf>,
+}
+
+/// The console an adopted agent reports to.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Console {
+    /// The console's origin (`https://console.example`).
+    pub url: String,
+}
+
+impl AgentFile {
+    /// The console's origin, when the agent was adopted and has an id to report under.
+    pub fn console_origin(&self) -> Option<String> {
+        let url = self.console.as_ref()?.url.trim().trim_end_matches('/').to_string();
+        let ok = (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 8;
+        (ok && self.agent_id.as_deref().is_some_and(|a| !a.is_empty())).then_some(url)
+    }
 }
 
 /// A standalone brain's GBrain (`gbrain/standalone.rs`).
@@ -204,6 +231,11 @@ impl AgentFile {
         self.listen
             .as_deref()
             .map_or_else(default, |l| parse_listen(l).unwrap_or_else(|_| default()))
+    }
+
+    /// Where update requests and answers go: `update_dir`, else the state folder.
+    pub fn update_dir(&self, home: &Path) -> PathBuf {
+        self.update_dir.clone().unwrap_or_else(|| self.state_dir(home))
     }
 
     pub fn state_dir(&self, home: &Path) -> PathBuf {

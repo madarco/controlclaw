@@ -62,6 +62,7 @@ fn req(nonce: &str) -> PairRequest {
         wg_public_key: None,
         agent_listen: None,
         role: None,
+        mode: None,
     }
 }
 
@@ -486,6 +487,7 @@ fn codes_are_listed_without_the_code_and_revoked() {
             address: Some("10.0.0.9"),
             replace: true,
             role: None,
+            agent_id: None,
         },
     )
     .expect("code");
@@ -777,6 +779,7 @@ fn brain_code(db: &Db, replace: bool) -> NewCode {
         db,
         &CodeFor {
             role: Some("gbrain"),
+            agent_id: None,
             replace,
             ..Default::default()
         },
@@ -856,6 +859,7 @@ fn a_code_pairs_only_what_it_was_made_for() {
             &db,
             &CodeFor {
                 role: Some("mitm"),
+                agent_id: None,
                 ..Default::default()
             }
         )
@@ -917,4 +921,143 @@ fn the_brain_unpairs_with_its_secret() {
         .query_row("SELECT COUNT(*) FROM agents WHERE role = 'gbrain'", [], |r| r.get(0))
         .expect("count");
     assert_eq!(left, 0);
+}
+
+#[test]
+fn a_code_with_the_consoles_id_pairs_the_agent_under_it() {
+    let (db, s) = service();
+    let f = CodeFor {
+        agent_id: Some("vm_adopted_1"),
+        ..CodeFor::default()
+    };
+    let c = create_code(&db, &f).expect("code");
+    assert_eq!(c.agent_id.as_deref(), Some("vm_adopted_1"));
+    let mut r = req("ac");
+    r.mode = Some("remote".into());
+    let (body, _) = request(&c.code, &r);
+    let p = pairing_of(&s.pair(&body, IP).expect("paired"));
+    assert_eq!(p.agent_id, "vm_adopted_1");
+    let mode: Option<String> = db
+        .lock()
+        .query_row("SELECT mode FROM agents WHERE vm_id = 'vm_adopted_1'", [], |r| r.get(0))
+        .expect("row");
+    assert_eq!(mode.as_deref(), Some("remote"));
+    // A console's code for an id paired already is refused: it could take the agent's place.
+    assert!(create_code(&db, &f).is_err());
+    // A code made on the firewall with --replace pairs a machine set up anew in the old row's place.
+    let f = CodeFor {
+        agent_id: Some("vm_adopted_1"),
+        replace: true,
+        ..CodeFor::default()
+    };
+    let c = create_code(&db, &f).expect("code");
+    let mut r = req("ad");
+    r.source = Some("203.0.113.9".into());
+    let (body, _) = request(&c.code, &r);
+    assert_eq!(status(s.pair(&body, "203.0.113.9".parse().expect("ip"))), 200);
+    let rows: i64 = db
+        .lock()
+        .query_row("SELECT COUNT(*) FROM agents WHERE vm_id = 'vm_adopted_1'", [], |r| {
+            r.get(0)
+        })
+        .expect("count");
+    assert_eq!(rows, 1);
+    // And from the same address as before.
+    let c = create_code(&db, &f).expect("code");
+    let mut r = req("af");
+    r.source = Some("203.0.113.9".into());
+    let (body, _) = request(&c.code, &r);
+    assert_eq!(status(s.pair(&body, "203.0.113.9".parse().expect("ip"))), 200);
+    // Another agent at that address is still refused without --replace.
+    let other = create_code(
+        &db,
+        &CodeFor {
+            agent_id: Some("vm_adopted_2"),
+            ..CodeFor::default()
+        },
+    )
+    .expect("code");
+    let mut r = req("b0");
+    r.source = Some("203.0.113.9".into());
+    let (body, _) = request(&other.code, &r);
+    assert_eq!(status(s.pair(&body, "203.0.113.9".parse().expect("ip"))), 409);
+}
+
+#[test]
+fn an_id_the_console_unpaired_is_not_paired_again_with_a_consoles_code() {
+    let (db, s) = service();
+    let console = CodeFor {
+        agent_id: Some("vm_a"),
+        ..CodeFor::default()
+    };
+    // Two codes for one id before either is used: the second machine does not take the first one's place.
+    let first = create_code(&db, &console).expect("code");
+    let second = create_code(&db, &console).expect("code");
+    let (body, _) = request(&first.code, &req("c1"));
+    assert_eq!(status(s.pair(&body, IP)), 200);
+    let mut r = req("c2");
+    r.source = Some("203.0.113.20".into());
+    let (body, _) = request(&second.code, &r);
+    assert_eq!(status(s.pair(&body, "203.0.113.20".parse().expect("ip"))), 409);
+
+    // The console unpairs it: removed, and its id is retired. An id that is not one is refused.
+    assert!(retire(&db, "../x").is_err());
+    assert!(retire(&db, "").is_err());
+    assert!(retire(&db, "vm_a").expect("retire"));
+    assert!(
+        create_code(&db, &console).is_err(),
+        "unpair, then pair a machine of its own: refused"
+    );
+    // Only a code made on the firewall pairs a machine under it again.
+    let local = CodeFor {
+        agent_id: Some("vm_a"),
+        replace: true,
+        ..CodeFor::default()
+    };
+    let c = create_code(&db, &local).expect("code");
+    let (body, _) = request(&c.code, &req("c3"));
+    assert_eq!(status(s.pair(&body, IP)), 200);
+    assert!(!id_taken(&db.lock(), "vm_b").expect("q"));
+
+    // The agent's own unpair (its secret, from its machine) does not retire the id.
+    let c = create_code(
+        &db,
+        &CodeFor {
+            agent_id: Some("vm_b"),
+            ..CodeFor::default()
+        },
+    )
+    .expect("code");
+    let mut r = req("c4");
+    r.source = Some("203.0.113.30".into());
+    r.unpair_sha256 = Some(hex::encode(sha2::Sha256::digest(b"s3cret")));
+    let (body, _) = request(&c.code, &r);
+    assert_eq!(status(s.pair(&body, "203.0.113.30".parse().expect("ip"))), 200);
+    s.unpair(&json!({"agent_id": "vm_b", "secret": "s3cret"}), IP)
+        .expect("unpaired");
+    assert!(
+        create_code(
+            &db,
+            &CodeFor {
+                agent_id: Some("vm_b"),
+                ..CodeFor::default()
+            }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_bad_id_or_mode_is_refused() {
+    let (db, s) = service();
+    let f = CodeFor {
+        agent_id: Some("../x"),
+        ..CodeFor::default()
+    };
+    assert!(create_code(&db, &f).is_err());
+    let c = code(&db);
+    let mut r = req("ae");
+    r.mode = Some("tunnel".into());
+    let (body, _) = request(&c.code, &r);
+    assert_eq!(status(s.pair(&body, IP)), 400);
 }

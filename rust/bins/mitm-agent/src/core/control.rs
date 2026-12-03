@@ -36,6 +36,22 @@ pub struct ControlOptions {
     /// `controlclaw-mitmproxy`.
     pub service: String,
     pub action_timeout: Duration,
+    /// Where no systemd runs the proxy (the firewall's container): its port, which answers for it.
+    pub proxy_port: Option<std::net::SocketAddr>,
+}
+
+impl ControlOptions {
+    /// `proxy_port` for this machine: the proxy's port when there is no systemd to ask.
+    pub fn proxy_port_here() -> Option<std::net::SocketAddr> {
+        if std::path::Path::new("/run/systemd/system").exists() {
+            return None;
+        }
+        let port = std::env::var("CC_PROXY_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(8080);
+        Some(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+    }
 }
 
 struct Inner {
@@ -97,7 +113,12 @@ impl FirewallControl {
     }
 
     /// `systemctl is-active` exits non-zero when the unit is not active; the word is still on stdout.
+    /// With no systemd (the firewall's container, adopted by a console: docs/plans/byoc.md) the
+    /// entrypoint runs the proxy itself, so whether it takes connections on its port is the answer.
     pub async fn proxy_status(&self) -> &'static str {
+        if let Some(addr) = self.opts.proxy_port {
+            return proxy_by_port(addr).await;
+        }
         let cmd = Cmd::new("systemctl")
             .args(["is-active", &self.opts.service])
             .timeout(IS_ACTIVE_TIMEOUT);
@@ -268,6 +289,14 @@ impl FirewallControl {
     }
 }
 
+/// The proxy where no systemd runs it: `active` when its port takes a connection within 2 s.
+pub async fn proxy_by_port(addr: std::net::SocketAddr) -> &'static str {
+    match tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(addr)).await {
+        Ok(Ok(_)) => "active",
+        _ => "inactive",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +318,7 @@ mod tests {
                 agent_version: "0.1.0".into(),
                 service: "controlclaw-mitmproxy".into(),
                 action_timeout: Duration::from_secs(5),
+                proxy_port: None,
             },
             commands,
             Arc::new(runner),
@@ -360,5 +390,14 @@ mod tests {
         let b = beats(&console);
         assert_eq!(b.len(), 2);
         assert_eq!(b[1]["results"][0]["command_id"], json!("r1"));
+    }
+
+    #[tokio::test]
+    async fn with_no_systemd_the_proxy_is_its_port() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = l.local_addr().expect("addr");
+        assert_eq!(proxy_by_port(addr).await, "active");
+        drop(l);
+        assert_eq!(proxy_by_port(addr).await, "inactive");
     }
 }

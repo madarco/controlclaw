@@ -13,7 +13,7 @@ import { open, type OpenNet } from "./open.js";
 import { hmacHex, normalizeCode, type Post, REQUEST_TAG, RESPONSE_TAG } from "./pair.js";
 import { loadFirewall, loadRecord } from "./state.js";
 import type { FakeSys } from "./sys.js";
-import { connectHere, type HereNet, installFirewall, uninstall, upAll, UP_GATEWAY_IP, upCompose, upHere } from "./up.js";
+import { connectHere, type HereNet, installFirewall, uninstall, upAll, UP_GATEWAY_IP, upCompose, upHere, wireguardEndpoint } from "./up.js";
 
 function io(): Io & { lines: string[] } {
   const lines: string[] = [];
@@ -141,6 +141,10 @@ test("install: starts the firewall, opens the panel and prints a code for other 
   const other = io();
   assert.equal(await installFirewall(sys, other, { listen: "10.0.1.9" }, fw.net), 1);
   assert.match(other.lines.join("\n"), /installed already, another way \(docker, --listen 10.0.1.5.*controlclaw uninstall \(its data stays\), then install again/);
+  // With WireGuard where it had none: refused too, as for --listen.
+  const wg = io();
+  assert.equal(await installFirewall(sys, wg, { wireguard: "203.0.113.7" }, fw.net), 1);
+  assert.match(wg.lines.join("\n"), /installed already, another way.*then install again/);
 
   sys.calls = [];
   const again = io();
@@ -546,4 +550,17 @@ test("open: the link with the setup token in its fragment, the desktop's browser
   const o4 = io();
   assert.equal(await open(sys, o4, { session: async () => null }), 1);
   assert.match(o4.lines.join("\n"), /No firewall panel answers/);
+});
+
+test("install --wireguard: the tunnel's settings, NET_ADMIN, and the UDP port and pairing on that address", () => {
+  const w = upCompose({ image: IMAGE, wireguard: "203.0.113.7" });
+  assert.match(w, /CC_WIREGUARD: "1"/);
+  assert.match(w, /WG_ENDPOINT: "203\.0\.113\.7:51820"/);
+  assert.match(w, /cap_add:\n\s+- NET_ADMIN/);
+  assert.match(w, /"203\.0\.113\.7:51820:51820\/udp"/);
+  assert.match(w, /"203\.0\.113\.7:8801:8801"/);
+  assert.doesNotMatch(upCompose({ image: IMAGE }), /CC_WIREGUARD|NET_ADMIN/);
+  assert.deepEqual(wireguardEndpoint("203.0.113.7:4000"), { host: "203.0.113.7", port: 4000 });
+  assert.equal(wireguardEndpoint("fw.example.com"), null);
+  assert.equal(wireguardEndpoint("203.0.113.7:0"), null);
 });

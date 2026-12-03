@@ -92,6 +92,12 @@ pub const ENDPOINTS: &[Endpoint] = &[
         methods: &["POST"],
         scope: Scope::SaasOnly,
     },
+    // Called once, with no box token, by a firewall joining a console (`mitm-agent adopt`).
+    Endpoint {
+        path: "/api/vm-agent/adopt",
+        methods: &["POST"],
+        scope: Scope::SaasOnly,
+    },
 ];
 
 /// `{"error": "..."}`, the body of every refusal (401, 403, 400, 404, 409).
@@ -162,8 +168,10 @@ pub struct Command {
 /// The fields modules add to the beat, and who reads them.
 pub const BEAT_FIELDS: &[(&str, Scope)] = &[
     ("access", Scope::SaasOnly),
+    ("adopted", Scope::SaasOnly),
     ("agentmail", Scope::Both),
     ("agents_moved", Scope::Both),
+    ("agents_paired", Scope::SaasOnly),
     ("agents_reach", Scope::Both),
     ("auto_approve", Scope::Both),
     ("auto_update", Scope::SaasOnly),
@@ -172,6 +180,7 @@ pub const BEAT_FIELDS: &[(&str, Scope)] = &[
     ("disk_reseal", Scope::SaasOnly),
     ("doctor_keys", Scope::SaasOnly),
     ("features", Scope::Both),
+    ("import", Scope::SaasOnly),
     ("included_ai", Scope::SaasOnly),
     ("inventory", Scope::SaasOnly),
     ("kill", Scope::Both),

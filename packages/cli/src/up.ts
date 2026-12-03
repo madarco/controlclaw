@@ -1,5 +1,6 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
+import { adoptAgent, adoptFirewall } from "./adopt.js";
 import { AGENT_PORT, installAgent, keepAfterLogout } from "./agent.js";
 import { type ComposeInfo, docker, dockerNeeds, type FirewallNet, GATE_ADDR, gatewayProject, subnetTaken } from "./capture/docker.js";
 import { host } from "./capture/host.js";
@@ -14,7 +15,7 @@ import { cliArgv, findVmAgent, restartArgv, restartUser } from "./openclaw.js";
 import { openclawInstall } from "./openclaw-install.js";
 import { caFingerprint, unpair } from "./pair.js";
 import type { Check } from "./probe.js";
-import { cliVersion, releaseFile, vmAgentOrRelease } from "./release.js";
+import { cliVersion, installBaseUrlArgs, releaseFile, vmAgentOrRelease } from "./release.js";
 import { type ConnectRecord, type FirewallRecord, firewallRecordPath, loadFirewall, loadRecord, Recorder, ROOT_FIREWALL, ROOT_RECORD, stateDir, sudoUserRecord, undoAll } from "./state.js";
 import { type Sys, type User, userByUid } from "./sys.js";
 
@@ -34,6 +35,14 @@ import { type Sys, type User, userByUid } from "./sys.js";
  * - host mode: host capture (nftables, redsocks, resolved) pointed at the firewall on `outside`.
  * The vm-agent listens on this machine's side of `outside`, for the firewall's container alone.
  */
+/** `--wireguard <ipv4>[:port]`: where agents on other machines reach the firewall's WireGuard. */
+export function wireguardEndpoint(v: string): { host: string; port: number } | null {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(v.trim());
+  if (!m || !isIPv4(m[1]!)) return null;
+  const port = m[2] ? Number(m[2]) : 51820;
+  return port > 0 && port < 65536 ? { host: m[1]!, port } : null;
+}
+
 export const UP_PROJECT = "controlclaw-firewall";
 /** The gateway's address on `agents` (docker mode): the one the firewall knows it by. */
 export const UP_GATEWAY_IP = "172.31.251.10";
@@ -65,7 +74,7 @@ export interface HereNet extends PairNet {
  * `gateOnAgents`: its gates on `agents`, where a gateway in docker mode reaches them; else on
  * `outside`, where this machine (host mode) and, through --listen, other machines do.
  */
-export function upCompose(o: { image: string; listen?: string; forwards?: ComposeInfo["ports"]; gateOnAgents?: boolean }): string {
+export function upCompose(o: { image: string; listen?: string; wireguard?: string; forwards?: ComposeInfo["ports"]; gateOnAgents?: boolean }): string {
   const ports = o.forwards ?? [];
   // One relay per port of the gateway, however many host addresses it was published on.
   const relayed = [...new Set(ports.map((p) => p.container))];
@@ -80,6 +89,7 @@ export function upCompose(o: { image: string; listen?: string; forwards?: Compos
       gate: o.gateOnAgents ? FW_AGENTS_IP : FW_OUTSIDE_IP,
       pairAt: l ?? FW_AGENTS_IP,
       forwards: relayed.map((port) => ({ port, to: `${UP_GATEWAY_IP}:${port}` })),
+      ...(o.wireguard ? { wireguard: wireguardEndpoint(o.wireguard)! } : {}),
       publish: [
         ...(l
           ? [
@@ -131,6 +141,8 @@ export interface InstallOpts {
   /** The address other machines reach it at. */
   listen?: string;
   firewallImage?: string;
+  /** `--docker` only: WireGuard for agents on other machines, at this public `ipv4[:port]`. */
+  wireguard?: string;
   /** The name on the pairing code it prints. */
   name?: string;
   /** Not the panel yet (`up --here` opens it once, at the end). */
@@ -142,6 +154,16 @@ export interface InstallOpts {
  * running and opens the panel.
  */
 export async function installFirewall(sys: Sys, io: Io, o: InstallOpts, net: HereNet = realNet): Promise<number> {
+  if (o.wireguard !== undefined) {
+    if (o.host) {
+      io.err("--wireguard is for the container. With --host, install.sh takes --wireguard itself.");
+      return 2;
+    }
+    if (!wireguardEndpoint(o.wireguard)) {
+      io.err(`--wireguard: ${o.wireguard} is not an IPv4 address with an optional port (such as 203.0.113.7 or 203.0.113.7:51820): the address agents on other machines reach this one at.`);
+      return 2;
+    }
+  }
   if (o.listen !== undefined && !privateIpv4(o.listen)) {
     io.err(`--listen: ${o.listen} is not a private IPv4 address. Agents reach the firewall on your private network; on a public address its proxy and DNS would answer the whole internet.`);
     return 2;
@@ -149,9 +171,9 @@ export async function installFirewall(sys: Sys, io: Io, o: InstallOpts, net: Her
   const existing = loadFirewall(sys);
   if (existing) {
     const asked = { kind: o.host ? "host" : "docker", listen: o.listen, image: o.firewallImage };
-    const differs = asked.kind !== existing.kind || (o.listen !== undefined && o.listen !== existing.listen) || (asked.image !== undefined && asked.kind === "docker" && asked.image !== existing.image);
+    const differs = asked.kind !== existing.kind || (o.listen !== undefined && o.listen !== existing.listen) || (o.wireguard !== undefined && o.wireguard !== existing.wireguard) || (asked.image !== undefined && asked.kind === "docker" && asked.image !== existing.image);
     if (differs) {
-      io.err(`The firewall is installed already, another way (${existing.kind}${existing.listen ? `, --listen ${existing.listen}` : ""}, ${existing.image}). To change it: controlclaw uninstall (its data stays), then install again.`);
+      io.err(`The firewall is installed already, another way (${existing.kind}${existing.listen ? `, --listen ${existing.listen}` : ""}${existing.wireguard ? `, --wireguard ${existing.wireguard}` : ""}, ${existing.image}). To change it: controlclaw uninstall (its data stays), then install again.`);
       return 1;
     }
     io.out(`The firewall is installed already (${existing.kind === "docker" ? `a container, ${existing.image}` : `install.sh, ${existing.image}`}${existing.listen ? `, for other machines on ${existing.listen}` : ""}).`);
@@ -205,14 +227,14 @@ async function installDocker(sys: Sys, io: Io, o: InstallOpts, net: HereNet): Pr
   }
   const dir = upDir(sys);
   const compose = composeIn(UP_PROJECT, dir);
-  const record: FirewallRecord = { version: 1, kind: "docker", at: new Date().toISOString(), image, dir, project: UP_PROJECT, ...(o.listen ? { listen: o.listen } : {}), steps: [] };
+  const record: FirewallRecord = { version: 1, kind: "docker", at: new Date().toISOString(), image, dir, project: UP_PROJECT, ...(o.listen ? { listen: o.listen } : {}), ...(o.wireguard ? { wireguard: o.wireguard } : {}), steps: [] };
   const path = firewallRecordPath(sys);
   const rec = new Recorder(sys, record, path);
   rec.start();
   try {
     await ensureImage(sys, io, image);
     io.out("Starting the firewall");
-    await rec.file(join(dir, "compose.yaml"), upCompose({ image, listen: o.listen }));
+    await rec.file(join(dir, "compose.yaml"), upCompose({ image, listen: o.listen, wireguard: o.wireguard }));
     rec.onUndo("stop the firewall (its volume stays)", [compose("down")]);
     await startFirewall(sys, compose);
   } catch (e) {
@@ -257,7 +279,7 @@ async function installHost(sys: Sys, io: Io, o: InstallOpts, net: HereNet): Prom
     if (x.code !== 0) throw new Error(`could not unpack ${asset}: ${x.stderr.trim()}`);
     rec.onUndo("uninstall the firewall (its data stays)", [[record.installer!, "--uninstall"]]);
     io.out("Running install.sh (a few minutes)");
-    const r = await sys.run([record.installer!, "--version", version, ...(o.listen ? ["--listen", o.listen] : [])], { timeoutMs: 1_800_000 });
+    const r = await sys.run([record.installer!, "--version", version, ...(o.listen ? ["--listen", o.listen] : []), ...installBaseUrlArgs(version)], { timeoutMs: 1_800_000 });
     if (r.code !== 0) throw new Error(`install.sh: ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" ")}`);
   } catch (e) {
     io.err(`install failed: ${(e as Error).message}`);
@@ -433,7 +455,7 @@ async function connectHereWith(sys: Sys, io: Io, o: ConnectHereOpts, net: HereNe
       sys,
       compose,
       // Without the vm-agent the firewall has nothing to call.
-      { name, address: mode === "docker" ? UP_GATEWAY_IP : HOST_OUTSIDE_IP, listen: o.captureOnly ? undefined : AGENT_LISTEN, url: PAIR_URL },
+      { name, address: mode === "docker" ? UP_GATEWAY_IP : HOST_OUTSIDE_IP, listen: o.captureOnly ? undefined : AGENT_LISTEN, url: PAIR_URL, mode },
       net,
     );
     paired = true;
@@ -490,7 +512,7 @@ async function connectHereWith(sys: Sys, io: Io, o: ConnectHereOpts, net: HereNe
       // firewall comes back without them, its gates where they were (its compose file is put back
       // first, then this runs).
       rec.onUndo("give OpenClaw's ports back", [compose("up", "-d", "firewall")]);
-      await rec.file(join(dir, "compose.yaml"), upCompose({ image: fwRec.image, listen: fwRec.listen, forwards: info?.ports, gateOnAgents }));
+      await rec.file(join(dir, "compose.yaml"), upCompose({ image: fwRec.image, listen: fwRec.listen, wireguard: fwRec.wireguard, forwards: info?.ports, gateOnAgents }));
       await startFirewall(sys, compose);
     }
     if (mode === "docker") {
@@ -548,6 +570,10 @@ export interface UpAllOpts {
   /** OpenClaw's folder (`openclaw install --dir`). */
   dir?: string;
   vmAgent?: string;
+  /** `--console`: the firewall joins the console with its code, and OpenClaw reports to it. */
+  console?: { origin: string; code: string };
+  /** `--wireguard`: the firewall also takes agents on other machines over WireGuard (`install`). */
+  wireguard?: string;
 }
 
 /**
@@ -586,8 +612,14 @@ async function upAllWith(sys: Sys, io: Io, o: UpAllOpts, net: HereNet, tmp: { di
     return 1;
   }
   if (!fwHere) {
-    const installed = await installFirewall(sys, io, { firewallImage: o.firewallImage, noOpen: true }, net);
+    const installed = await installFirewall(sys, io, { firewallImage: o.firewallImage, ...(o.wireguard ? { wireguard: o.wireguard } : {}), noOpen: true }, net);
     if (installed !== 0) return installed;
+  }
+  if (o.console) {
+    // Before OpenClaw pairs: the agent is then one the adopted firewall reports to the console.
+    const fingerprint = await adoptFirewall(sys, io, o.console.origin, o.console.code);
+    if (!fingerprint) return 1;
+    io.out(`This firewall's key: ${fingerprint}. In the console, check it shows the same key, then press This is my machine.`);
   }
   let connected: number;
   if (existing) {
@@ -611,6 +643,10 @@ async function upAllWith(sys: Sys, io: Io, o: UpAllOpts, net: HereNet, tmp: { di
       io.out(`OpenClaw is on this machine already (${runsText(facts.openclaw.install.runs, facts.openclaw.user?.name ?? null)}): connecting it`);
       connected = await connectHere(sys, io, { name: o.name, vmAgent }, net);
     }
+  }
+  if (connected === 0 && o.console) {
+    // A firewall that joined a console has no panel of its own: the console is its panel.
+    return (await adoptAgent(sys, io, o.console.origin, { vmAgentByHand: !!o.vmAgent })) ? 0 : 1;
   }
   // connect again opens the panel itself, after its checks.
   if (connected === 0 && !existing?.up) {

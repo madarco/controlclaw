@@ -263,7 +263,7 @@ static DEVICE_LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z ]{
 static SESSION_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_-]{1,80}$").expect("regex"));
 static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("regex"));
 
-fn plausible_hostname(h: &str) -> bool {
+pub(crate) fn plausible_hostname(h: &str) -> bool {
     h.len() <= 253 && HOSTNAME.is_match(h)
 }
 
