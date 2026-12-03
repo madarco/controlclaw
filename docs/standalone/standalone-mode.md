@@ -191,7 +191,9 @@ HTTP, are in [`packages/cli/README.md`](../../packages/cli/README.md#pairing).
   - An agent already at that address is replaced only when the code says `replace`; the answer's
     `replaced` names it. The proxy names traffic by source address alone.
   - Once a code has matched, any refusal spends it and counts as a failure, so a refusal confirms
-    nothing.
+    nothing. One exception: a request from an address where no agent can be, with no tunnel key and
+    no code naming an address, gets the same 409 whether a code matched or not. That confirms
+    nothing either, counts as a failure, and keeps the code for a try from the right address.
   - `POST /unpair {agent_id, secret}` removes an agent whose `unpair_sha256` is the secret's
     sha256 (the CLI does this on `disconnect`): the same 404 for an unknown agent and a wrong secret,
     which count like wrong codes.

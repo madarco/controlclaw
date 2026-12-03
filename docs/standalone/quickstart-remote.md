@@ -15,7 +15,7 @@ You need:
 On the firewall VM:
 
 ```bash
-VERSION=0.15.0  # the latest: https://github.com/madarco/controlclaw/releases
+VERSION=0.15.1  # the latest: https://github.com/madarco/controlclaw/releases
 curl -fsSLO https://github.com/madarco/controlclaw/releases/download/v$VERSION/controlclaw-install-$VERSION.tar.gz
 tar xzf controlclaw-install-$VERSION.tar.gz
 sudo ./controlclaw-install-$VERSION/install.sh --version $VERSION --wireguard   # systemd units and WireGuard need root
@@ -27,6 +27,24 @@ later.
 
 To check the download itself before you run it, see
 [SIGNING.md](../../standalone/release/SIGNING.md#install-without-trusting-the-download).
+
+### Or run it from a ControlClaw console
+
+To manage this firewall from a ControlClaw console instead of its own panel, skip step 2. Put Node
+and the CLI on the firewall VM (`install.sh` installs neither), then join the console with the code
+from its Firewall page (**Add a firewall you run**, **Get a code**):
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs
+sudo npm i -g controlclaw
+sudo controlclaw install --console <console address> --code -   # asks for the code
+```
+
+It uses the firewall `install.sh` installed as it is, WireGuard included, restarts it with the
+console's settings, and prints its key fingerprint. Compare it with the one the console shows, then
+press **This is my machine**. Add agents from the console's Agents page; on the agent's machine, run
+the command it shows with `--mode remote`, as in step 3. OpenClaw on the firewall VM itself cannot
+pair with an `install.sh` firewall by itself: run it on another machine.
 
 ## 2. Set up the panel
 
@@ -80,6 +98,11 @@ and logs it. To allow only the sites you choose, set **Every other site** to **B
 sudo controlclaw disconnect                                          # on the agent's machine
 sudo ./controlclaw-install-$VERSION/install.sh --uninstall --purge   # on the firewall
 ```
+
+A firewall that joined a console: press **Remove this firewall** on the console's Firewall page
+first. Then, on the firewall VM, run `sudo controlclaw uninstall --purge` (it removes the update unit
+the console used and prints the next command), then the `install.sh --uninstall --purge` above.
+`controlclaw disconnect` on the firewall VM does not do it: it is for an agent's machine.
 
 What this mode protects: [protection.md](protection.md). When something fails:
 [troubleshooting.md](troubleshooting.md).

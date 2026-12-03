@@ -1,6 +1,6 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import { adoptAgent, adoptFirewall } from "./adopt.js";
+import { adoptAgent, adoptFirewall, firewallHere, RELEASE_UNCLEAR, removeUpdater } from "./adopt.js";
 import { AGENT_PORT, installAgent, keepAfterLogout } from "./agent.js";
 import { type ComposeInfo, docker, dockerNeeds, type FirewallNet, GATE_ADDR, gatewayProject, subnetTaken } from "./capture/docker.js";
 import { host } from "./capture/host.js";
@@ -16,7 +16,9 @@ import { openclawInstall } from "./openclaw-install.js";
 import { caFingerprint, unpair } from "./pair.js";
 import type { Check } from "./probe.js";
 import { cliVersion, installBaseUrlArgs, releaseFile, vmAgentOrRelease } from "./release.js";
-import { type ConnectRecord, type FirewallRecord, firewallRecordPath, loadFirewall, loadRecord, Recorder, ROOT_FIREWALL, ROOT_RECORD, stateDir, sudoUserRecord, undoAll } from "./state.js";
+import { type ConnectRecord, type FirewallRecord, firewallRecordPath, loadFirewall, loadRecord, Recorder, ROOT_FIREWALL, ROOT_RECORD, scriptFirewall, stateDir, sudoUserRecord, undoAll } from "./state.js";
+
+export { scriptFirewall } from "./state.js";
 import { type Sys, type User, userByUid } from "./sys.js";
 
 /**
@@ -138,6 +140,8 @@ async function dockerHere(sys: Sys, what: string): Promise<string | null> {
 export interface InstallOpts {
   /** `install.sh`'s systemd units instead of a container. */
   host?: boolean;
+  /** A container, asked for by name (`--docker`): not a firewall install.sh put here already. */
+  docker?: boolean;
   /** The address other machines reach it at. */
   listen?: string;
   firewallImage?: string;
@@ -168,10 +172,19 @@ export async function installFirewall(sys: Sys, io: Io, o: InstallOpts, net: Her
     io.err(`--listen: ${o.listen} is not a private IPv4 address. Agents reach the firewall on your private network; on a public address its proxy and DNS would answer the whole internet.`);
     return 2;
   }
-  const existing = loadFirewall(sys);
+  const existing = await firewallHere(sys, { forget: true, say: io.out });
+  if (existing?.releaseUnclear) {
+    io.err(RELEASE_UNCLEAR);
+    return 1;
+  }
   if (existing) {
-    const asked = { kind: o.host ? "host" : "docker", listen: o.listen, image: o.firewallImage };
+    // Without --docker or --host, the firewall here, however it was installed.
+    const asked = { kind: o.host ? "host" : o.docker ? "docker" : existing.kind, listen: o.listen, image: o.firewallImage };
     const differs = asked.kind !== existing.kind || (o.listen !== undefined && o.listen !== existing.listen) || (o.wireguard !== undefined && o.wireguard !== existing.wireguard) || (asked.image !== undefined && asked.kind === "docker" && asked.image !== existing.image);
+    if (differs && existing.script) {
+      io.err(`The firewall here was installed with install.sh (${existing.image}) and keeps its own options. To change them, run its install.sh again.`);
+      return 1;
+    }
     if (differs) {
       io.err(`The firewall is installed already, another way (${existing.kind}${existing.listen ? `, --listen ${existing.listen}` : ""}${existing.wireguard ? `, --wireguard ${existing.wireguard}` : ""}, ${existing.image}). To change it: controlclaw uninstall (its data stays), then install again.`);
       return 1;
@@ -197,7 +210,52 @@ export async function installFirewall(sys: Sys, io: Io, o: InstallOpts, net: Her
     io.err("A firewall was installed here by another user (with or without sudo): run controlclaw status as that user.");
     return 1;
   }
+  const script = await scriptFirewall(sys);
+  if (script && !script.release) {
+    // Never installed again over it: without its --wireguard, that would take the tunnel down.
+    io.err("A firewall installed with install.sh is here, but which release it runs is not clear (/opt/controlclaw/rust holds more than one). Run its install.sh again (with --reuse-options), then this.");
+    return 1;
+  }
+  if (script) return useScriptFirewall(sys, io, o, script.release!, net);
   return o.host ? installHost(sys, io, o, net) : installDocker(sys, io, o, net);
+}
+
+/**
+ * OpenClaw on the machine of a firewall installed as systemd units (by install.sh by hand, or by
+ * `install --host`): it cannot pair with it by itself. From its own machine the firewall sees no
+ * agent's address (its loopback, or the public address a request to docker0 leaves from), and
+ * pairing by itself needs the firewall in a container. `script`: install.sh by hand, which removes it.
+ */
+export function unitFirewallHere(script: boolean): string {
+  const remove = script ? "its install.sh --uninstall" : "controlclaw uninstall";
+  return `The firewall here was installed ${script ? "with install.sh" : "with install --host (install.sh's units)"}, and an OpenClaw on this same machine cannot pair with it by itself: from its own machine the firewall never sees an agent's address. Run OpenClaw on another machine and connect it with --mode remote (WireGuard). Or remove this firewall first (${remove}), then controlclaw up --all puts both here, the firewall in Docker. A code made with pair-code --address and connect --firewall is for a network you set up yourself.`;
+}
+
+/** The message for a firewall install.sh installed by hand. */
+export const SCRIPT_FIREWALL_HERE = unitFirewallHere(true);
+
+/**
+ * A firewall install.sh installed here already: used as it is. install.sh is not run again, so its
+ * options stay (WireGuard above all: run without --wireguard, it would take the tunnel down).
+ */
+async function useScriptFirewall(sys: Sys, io: Io, o: InstallOpts, release: string, net: HereNet): Promise<number> {
+  if (o.docker) {
+    io.err(`A firewall installed with install.sh runs here already (${release}). Leave out --docker to use it, or remove it first (install.sh --uninstall).`);
+    return 1;
+  }
+  if (o.listen !== undefined || o.wireguard !== undefined || o.firewallImage !== undefined) {
+    io.err(`A firewall installed with install.sh runs here already (${release}), and keeps its own options. Leave out --listen, --wireguard and --firewall-image; to change its options, run its install.sh again.`);
+    return 2;
+  }
+  if (sys.euid !== 0) {
+    io.err("The firewall here was installed with install.sh, as root: run this with sudo.");
+    return 1;
+  }
+  const record: FirewallRecord = { version: 1, kind: "host", at: new Date().toISOString(), image: release, script: true, steps: [] };
+  sys.write(firewallRecordPath(sys), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o644 });
+  io.out(`The firewall installed with install.sh runs here (${release}): it is used as it is, with its own options (WireGuard, --listen).`);
+  if (!o.noOpen) await openPanel(sys, io, net.open);
+  return 0;
 }
 
 async function installDocker(sys: Sys, io: Io, o: InstallOpts, net: HereNet): Promise<number> {
@@ -356,13 +414,13 @@ async function connectHereWith(sys: Sys, io: Io, o: ConnectHereOpts, net: HereNe
     io.err("This machine was set up with sudo. Run: sudo controlclaw connect");
     return 1;
   }
-  const fwRec = loadFirewall(sys);
-  if (!fwRec) {
+  const fwRec = await firewallHere(sys);
+  if (!fwRec && !(await scriptFirewall(sys))) {
     io.err("No firewall on this machine. Install one first (controlclaw install, or controlclaw up --here for both), or connect to one elsewhere: controlclaw connect --firewall http://<its address>:8801");
     return 1;
   }
-  if (fwRec.kind !== "docker") {
-    io.err(`The firewall here was installed with install.sh: connect to it with a code from its panel (Agents), at ${fwRec.listen ? `http://${fwRec.listen}:8801` : "its private address"}: controlclaw connect --firewall http://<address>:8801. Pairing by itself needs the firewall in a container (controlclaw install).`);
+  if (!fwRec || fwRec.kind !== "docker") {
+    io.err(unitFirewallHere(!fwRec || !!fwRec.script));
     return 1;
   }
   const problem = await dockerHere(sys, "connect");
@@ -550,7 +608,13 @@ async function gatewayReady(sys: Sys, container: string, notes: string[]): Promi
 
 /** `up --here`: the firewall on this machine, then OpenClaw here connected to it. */
 export async function upHere(sys: Sys, io: Io, o: InstallOpts & ConnectHereOpts, net: HereNet = realNet): Promise<number> {
-  if (!loadFirewall(sys)) {
+  const here = await firewallHere(sys);
+  if (!here && (await scriptFirewall(sys))) {
+    // Before the firewall is touched: OpenClaw here could not pair with it anyway.
+    io.err(SCRIPT_FIREWALL_HERE);
+    return 1;
+  }
+  if (!here) {
     // The panel opens once, at the end.
     const installed = await installFirewall(sys, io, { ...o, noOpen: true }, net);
     if (installed !== 0) return installed;
@@ -606,9 +670,10 @@ async function upAllWith(sys: Sys, io: Io, o: UpAllOpts, net: HereNet, tmp: { di
     io.err(`This machine's OpenClaw is connected to another firewall (${existing.mode} mode, ${existing.firewall.url}). Run controlclaw disconnect first.`);
     return 1;
   }
-  const fwHere = loadFirewall(sys);
-  if (fwHere?.kind === "host") {
-    io.err("The firewall here was installed with install.sh, which up --all cannot pair with by itself: controlclaw openclaw install --firewall http://<its address>:8801, with a code from its panel.");
+  const fwHere = await firewallHere(sys);
+  // Before anything is installed or joined to a console: OpenClaw here could not pair with it.
+  if (fwHere?.kind === "host" || (!fwHere && (await scriptFirewall(sys)))) {
+    io.err(unitFirewallHere(!fwHere || !!fwHere.script));
     return 1;
   }
   if (!fwHere) {
@@ -686,7 +751,7 @@ export async function uninstall(sys: Sys, io: Io, o: { purge?: boolean; force?: 
   if (localVolume && o.purge) failed += await removeVolume(sys, io, localVolume);
   // up --local's volume, also after a disconnect that already stopped its containers.
   if (!localVolume && o.purge && (await sys.run(["docker", "volume", "inspect", LOCAL_VOLUME])).code === 0) failed += await removeVolume(sys, io, LOCAL_VOLUME);
-  const fw = loadFirewall(sys);
+  const fw = await firewallHere(sys, { forget: true, say: io.out });
   if (!fw) {
     if (!connected) io.out(o.purge ? "No firewall installed here, and not connected." : "No firewall installed here, and not connected (up --local's data stays without --purge).");
     return failed ? 1 : 0;
@@ -694,6 +759,16 @@ export async function uninstall(sys: Sys, io: Io, o: { purge?: boolean; force?: 
   if (loadRecord(sys)) {
     io.err("The firewall stays: disconnect did not finish (above). Run controlclaw uninstall again once fixed, or disconnect --force first.");
     return 1;
+  }
+  if (fw.script) {
+    // install.sh run by hand put it here: its own install.sh removes it. The update unit
+    // `install --console` added is this CLI's, and goes.
+    await removeUpdater(sys, "firewall-host");
+    sys.remove(firewallRecordPath(sys));
+    // With the release unclear, the record's may name a folder that is gone: no release is named.
+    const release = fw.releaseUnclear ? "<release>" : fw.image;
+    io.out(`The firewall here was installed with install.sh${fw.releaseUnclear ? "" : ` (${fw.image})`}, not by controlclaw, so it stays. Remove it with that install.sh: sudo ./controlclaw-install-${release}/install.sh --uninstall${o.purge ? " --purge" : ""}`);
+    return failed ? 1 : 0;
   }
   io.out(`Removing the firewall (${fw.kind === "docker" ? "its container" : "install.sh's units"})`);
   if (fw.kind === "host" && o.purge) {
@@ -705,6 +780,8 @@ export async function uninstall(sys: Sys, io: Io, o: { purge?: boolean; force?: 
     io.out(`Done, with ${left} step(s) that failed (above). Run uninstall again once fixed.`);
     return 1;
   }
+  // The update unit `install --console` added: nothing is left for it to update.
+  await removeUpdater(sys, fw.kind === "docker" ? "firewall-docker" : "firewall-host");
   if (fw.kind === "docker" && o.purge) failed += await removeVolume(sys, io, `${fw.project}_firewall`);
   io.out(o.purge ? "Done. The firewall and its data are gone." : "Done. The firewall's data stays (uninstall --purge removes it).");
   return failed ? 1 : 0;

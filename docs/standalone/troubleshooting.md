@@ -61,7 +61,8 @@ The message says why. The common ones:
 ## Pairing fails
 
 - **The code was used or expired.** A code works once, within 10 minutes. Make a new one in the panel
-  (**Agents**, **Connect an agent**). Any refusal after the code matched also spends it.
+  (**Agents**, **Connect an agent**). Any refusal after the code matched also spends it, except one for
+  the address (below): that one keeps the code, so fix the address and try the same code again.
 - **429.** More than ten wrong codes came from one address in a minute. Wait a minute.
 - **The address is refused.** The firewall checks that the request comes from the address the
   machine says it has. Behind a NAT, make the code with the address the proxy will see: in the panel

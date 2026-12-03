@@ -408,8 +408,74 @@ sudo npx controlclaw install --host                  # install.sh's systemd unit
   which pairs by itself (container firewall only). On another machine, run `connect --firewall
   http://<listen>:8801` with the pairing code `install` prints, which works once, within 10 minutes.
 - Run again, `install` starts the firewall if it is not running and opens the panel.
+- A firewall you installed yourself with `install.sh` (the remote quickstart) is used as it is:
+  `install` finds it, does not run `install.sh` again, and keeps its options (`--wireguard`,
+  `--listen`). It refuses `--docker`, `--listen`, `--wireguard` and `--firewall-image` then; to change
+  its options, run its `install.sh` again. `uninstall` leaves it to that `install.sh --uninstall`.
 - `uninstall` removes the firewall. Its data (the volume, or `/opt/controlclaw` for `--host`) goes only
   with `--purge`.
+
+## install --console: a firewall run from a ControlClaw console
+
+```bash
+sudo npm i -g controlclaw                                   # Node 22 or newer
+sudo controlclaw install --console https://console.example --code -
+```
+
+The console's Firewall page gives the code (**Add a firewall you run**, **Get a code**). The command
+asks for it and does not show it as you type. It installs the firewall in Docker, or uses the one here
+(a container `install` made, or one `install.sh` installed: as it is, with its WireGuard). Then the
+firewall joins the console, restarts with the console's settings, and the command prints its key
+fingerprint: compare it with the one the console shows, then press **This is my machine** there. Run
+it with sudo: the update unit the console's **Update** uses needs root.
+
+### Updates from the console
+
+`install --console` (and `connect --console` on an agent's machine) also sets up an update unit: a
+systemd path unit that runs a root-owned copy of this CLI when the firewall asks for a release, on
+your code. It installs that release, signed with the release key, never an older one, and writes an
+answer the console shows: `installed`, `current` (on that release already) or `failed` with the
+reason. After each update the unit replaces its own CLI copy with that release's (`controlclaw-<release>.tgz`,
+checked against the signed SHA256SUMS). The new copy is written next to the old one, synced, run once,
+and renamed over it; on any failure the old copy stays.
+
+A machine adopted with controlclaw 0.15.0 has a unit without that last step, so its updates do not
+send the reason of a failure. Run this once on it, with controlclaw 0.15.1 or later:
+
+```bash
+sudo controlclaw install --console <console address>   # the firewall's machine: joined already, no code asked
+sudo controlclaw connect --console <console address>   # an agent's machine: connected already, no --firewall, no pairing
+```
+
+Each rewrites the update unit with the CLI that runs it. On an agent's machine the vm-agent's recorded
+release is kept, so the next update is still compared with what it runs.
+
+An update of an `install.sh` firewall that stopped halfway leaves two release folders. The unit then
+takes the release the firewall runs from `/usr/local/bin/mitm-agent` (install.sh moves that link at
+the end of a run), refuses anything older, and runs `install.sh` again for that release or a newer one,
+so the console's Update can be retried.
+
+On the firewall's machine, `disconnect` is not what removes it (it is for an agent's machine). Press
+**Remove this firewall** in the console first. A firewall the console keeps refusing for six hours
+says in its log that it was removed there, and asks every two minutes instead of every minute. Then
+remove it here:
+
+```bash
+sudo controlclaw uninstall --purge                                  # the firewall controlclaw installed, and the update unit
+sudo ./controlclaw-install-<release>/install.sh --uninstall --purge # then, for one installed with install.sh
+```
+
+For an `install.sh` firewall you need both, in this order: `controlclaw uninstall` removes only what
+the CLI added (the update unit) and prints the `install.sh` command. If you ran `install.sh
+--uninstall` first, `sudo controlclaw uninstall` (or `install`) then forgets the firewall and its
+update unit, and says so.
+
+OpenClaw on the same machine as an `install.sh` firewall cannot pair with it by itself: from its own
+machine the firewall never sees an agent's address. `up --all`, `up --here` and `openclaw install`
+refuse there before they change anything. Run OpenClaw on another machine with `connect --mode
+remote`, or remove the `install.sh` firewall first (`install.sh --uninstall`) and run `up --all
+--console`, which puts both on this machine with the firewall in Docker. A code made with `pair-code
+--address` and `connect --firewall` remain for a network you set up yourself.
 
 ## openclaw install
 

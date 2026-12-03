@@ -47,9 +47,9 @@ import {
   Sec,
 } from "../../kit/console-ui";
 import { ConfirmCodeDialog } from "../channels/ChannelDialogs";
-import { SoftwareRows } from "../../kit/SoftwareRows";
+import { FIREWALL_NOT_REPORTED_LINE, SoftwareRows } from "../../kit/SoftwareRows";
 import { HARD_REBOOT_TOAST, HardRebootDialog, RestartMenu } from "../../kit/RestartMenu";
-import { UpdateConfirmDialog, UpdateControl, UpdateProgressLine, UpdateUnknownReason } from "../../kit/UpdateBits";
+import { UpdateConfirmDialog, UpdateControl, UpdateOutcomeLine, UpdateProgressLine, UpdateUnknownReason, offersUpdate } from "../../kit/UpdateBits";
 import { useFirewallUpdateChange } from "./useFirewallUpdateChange";
 import { BATCH_SETTLED } from "../../lib/update-events";
 import { isNoRecipients, showCodeRecipients } from "../../lib/no-recipients";
@@ -643,6 +643,7 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
               {update?.supported ? (
                 <UpdateControl
                   available={update.available}
+                  offer={offersUpdate(update, updating)}
                   running={updating}
                   spinning={starting || updating}
                   disabled={!canUpdate}
@@ -719,6 +720,9 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
 
         {/* A lookup that failed is a sentence, too long for the row beside the button. */}
         <UpdateUnknownReason available={update?.available} running={updating} className="mt-3" testId="firewall-update-unknown" />
+
+        {/* A firewall the organization runs: its machine's last answer ("Already on 0.15.0", or why it failed). */}
+        <UpdateOutcomeLine outcome={update?.outcome} running={updating} className="mt-3" testId="firewall-update-outcome" />
 
         <UpdateProgressLine
           progress={update?.progress}
@@ -841,6 +845,8 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
                       <SoftwareRows
                         title="Software"
                         software={view.box.software}
+                        machine={view.box.adopted ? { version: view.box.adopted.version } : null}
+                        machineEmptyLine={FIREWALL_NOT_REPORTED_LINE}
                         versionLabel="Firewall software"
                         version={update?.available?.fromVersion}
                         testId="firewall-software-rows"

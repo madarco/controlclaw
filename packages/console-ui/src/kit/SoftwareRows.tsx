@@ -1,4 +1,4 @@
-import { agentBuildLabel, hasReported, releaseLabel, releaseTitle, softwareDate, type BoxSoftwareView } from "../lib/software-schema";
+import { agentBuildLabel, hasReported, releaseLabel, releaseTitle, softwareDate, type BoxSoftwareView, type MachineSoftwareView } from "../lib/software-schema";
 
 /**
  * What one box is running, in plain words. Shared by the agent's settings page (which shows two
@@ -13,6 +13,12 @@ import { agentBuildLabel, hasReported, releaseLabel, releaseTitle, softwareDate,
 
 /** Copy for a box that has never reported. The Update button is what fixes it. */
 export const NOT_REPORTED = "Not reported. This box was created before versions were tracked. Update it to see its version.";
+
+/** A machine the organization runs whose release is not known yet: an agent says it only after an update. */
+export const MACHINE_NOT_REPORTED = "Not reported yet";
+export const MACHINE_NOT_REPORTED_LINE = "This machine names its release after its first update from here.";
+/** The same for a firewall the organization runs: it names its release on every check-in. */
+export const FIREWALL_NOT_REPORTED_LINE = "Your firewall names its release when it checks in (from 0.15.1), or after its first update from here.";
 
 /**
  * Label left, value right. The daemon build sits on its own line under the value rather than
@@ -44,9 +50,18 @@ export function SoftwareRows({
   version,
   testId,
   action,
+  machine,
+  machineEmptyLine = MACHINE_NOT_REPORTED_LINE,
 }: {
   title: string;
   software: BoxSoftwareView | null;
+  /**
+   * A machine the organization runs: its own word, shown instead of `software` (which it does not
+   * send), and never "created before versions were tracked".
+   */
+  machine?: MachineSoftwareView | null;
+  /** Under a machine's rows while its release is not known: when it will say. */
+  machineEmptyLine?: string;
   versionLabel: string;
   /**
    * The release's name when the console worked one out from the releases list
@@ -63,7 +78,19 @@ export function SoftwareRows({
         <div className="text-[14px] font-semibold text-ink">{title}</div>
         {action}
       </div>
-      {hasReported(software) ? (
+      {machine ? (
+        <>
+          <dl className="mt-2 divide-y divide-line/60">
+            <Row label={versionLabel} value={machine.version ?? MACHINE_NOT_REPORTED} />
+            {showOpenClaw ? <Row label="OpenClaw" value={machine.openclaw ?? MACHINE_NOT_REPORTED} /> : null}
+          </dl>
+          {machine.version ? null : (
+            <p className="mt-1 mb-0 max-w-[70ch] text-[12.5px] text-ink-2" data-testid={`${testId}-machine-empty`}>
+              {machineEmptyLine}
+            </p>
+          )}
+        </>
+      ) : hasReported(software) ? (
         <dl className="mt-2 divide-y divide-line/60">
           <Row
             label={versionLabel}

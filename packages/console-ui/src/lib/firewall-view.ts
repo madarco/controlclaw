@@ -1,5 +1,5 @@
 import type { BoxSoftwareView } from "./software-schema";
-import type { UpdateAvailableView } from "./update-available";
+import type { UpdateAvailableView, UpdateOutcomeView } from "./update-available";
 import type { VmUpdateProgress } from "./vm-states";
 
 /**
@@ -183,4 +183,11 @@ export type FirewallUpdateView = {
   available: UpdateAvailableView | null;
   pending: FirewallUpdateChangeView | null;
   recent: FirewallUpdateChangeView[];
+  /**
+   * A firewall the organization runs: its machine's last answer to an update ("Already on 0.15.0",
+   * or why it failed). Absent elsewhere.
+   */
+  outcome?: UpdateOutcomeView | null;
+  /** Update is offered only when `available` names a newer release (a firewall the organization runs). */
+  newerOnly?: boolean;
 };

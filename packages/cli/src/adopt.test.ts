@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { AGENT_UPDATE_DIR, AGENT_VERSION_MARK, adoptAgent, adoptArgv, adoptFirewall, consoleOrigin, imageIdSigned, joinedAlready, requestedVersion, restartArgv, updateFromRequest, updaterUnits } from "./adopt.js";
-import type { releaseAsset } from "./release.js";
+import { AGENT_UPDATE_DIR, AGENT_VERSION_MARK, adoptAgent, adoptArgv, adoptFirewall, consoleOrigin, imageIdSigned, firewallHere, joinedAlready, oneLine, refreshUpdaterCli, removeUpdater, requestedVersion, restartArgv, UPDATER_CLI, updateFromRequest, updaterUnits } from "./adopt.js";
+import type { releaseAsset, releaseFile } from "./release.js";
 import { run } from "./cli.js";
 import { pair } from "./pair.js";
-import type { Io } from "./commands.js";
+import { disconnect, type Io } from "./commands.js";
+import { scriptFirewall } from "./state.js";
 import { FakeSys } from "./sys.js";
 
 function io(): Io & { lines: string[] } {
@@ -171,7 +172,18 @@ test("the update unit runs one update from the request and answers", async () =>
   sys.files.set("/s/update-request.json", JSON.stringify({ version: "1.2.3" }));
   out = io();
   assert.equal(await updateFromRequest(sys, out, "/s", "agent"), 1);
-  assert.match(JSON.parse(sys.files.get("/s/update-result.json")!).message as string, /failed\. Its log on the machine says why/);
+  // The reason reaches the console, on one line; the journal has the rest.
+  assert.match(JSON.parse(sys.files.get("/s/update-result.json")!).message as string, /^The update to 1\.2\.3 failed: .*no release.*\(journalctl -u controlclaw-update-agent has the details\)\.$/);
+  assert.equal(JSON.parse(sys.files.get("/s/update-result.json")!).outcome, "failed");
+  // The release installed already: done, nothing installed, and said so.
+  sys.files.set(AGENT_VERSION_MARK, "1.2.3\n");
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "1.2.3" }));
+  assert.equal(await updateFromRequest(sys, io(), "/s", "agent"), 0);
+  assert.deepEqual(
+    (({ ok, outcome, message }) => ({ ok, outcome, message }))(JSON.parse(sys.files.get("/s/update-result.json")!)),
+    { ok: true, outcome: "current", message: "Already on 1.2.3." },
+  );
+  sys.files.set(AGENT_VERSION_MARK, "1.2.0\n");
   assert.match(out.lines.join("\n"), /no release/, "the details in the unit's journal");
   // `null` (or a list, a number) names no version: answered, not thrown.
   for (const raw of ["null", "[1]", "7"]) {
@@ -284,4 +296,262 @@ test("a damaged adopted.json on the firewall is said, not thrown", async () => {
   assert.equal(await adoptFirewall(sys, out, "https://console.example", "4F7K-92QD-XM3P"), null);
   assert.match(out.lines.join("\n"), /adopted.json is not JSON/);
   assert.ok(!sys.calls.some((c) => c.argv.join(" ").includes("mitm-agent adopt")));
+});
+
+test("adopting says the firewall restarted, not that a person must restart it", async () => {
+  const sys = machine();
+  sys.on("mitm-agent adopt", { stdout: `Adopted by Acme as vm_fw.\nThis firewall's key: ${FP}\nCheck that the console shows the same key, then press This is my machine.\nRestart the firewall to run with the console (/opt/controlclaw/keys/adopted.env).\n` });
+  const out = io();
+  assert.equal(await adoptFirewall(sys, out, "https://console.example", "4F7K-92QD-XM3P"), FP);
+  const text = out.lines.join("\n");
+  assert.doesNotMatch(text, /Restart the firewall to run|This firewall's key/, "the caller says the key, once");
+  assert.match(text, /Restarted the firewall with the console's settings/);
+});
+
+test("a refusal's reason reaches the console on one line, cut short", () => {
+  assert.equal(oneLine("a\nb\u001b[31m c", 100), "a b [31m c");
+  assert.equal(oneLine("x".repeat(400), 300).length, 300);
+});
+
+test("the firewall's own machine: disconnect says what removes the firewall", async () => {
+  const sys = machine();
+  const out = io();
+  assert.equal(await disconnect(sys, out), 0);
+  assert.match(out.lines.join("\n"), /this machine runs the firewall, not an agent[\s\S]*Remove this firewall[\s\S]*uninstall --purge/);
+});
+
+test("removing the update unit also removes updater.json, which alone tells the firewall there is one", async () => {
+  // A container firewall: the file is in its volume, also when uninstall keeps the volume.
+  const sys = machine();
+  const state = "/var/lib/docker/volumes/controlclaw-firewall_firewall/_data/state";
+  sys.files.set(`${state}/updater.json`, "{}");
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-docker.path", "x");
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-docker.service", "x");
+  await removeUpdater(sys, "firewall-docker");
+  assert.ok(!sys.files.has(`${state}/updater.json`));
+  assert.ok(!sys.files.has("/etc/systemd/system/controlclaw-update-firewall-docker.path"));
+  // install.sh's firewall: its state folder; the file goes even when the unit was removed already.
+  const host = new FakeSys();
+  host.files.set("/opt/controlclaw/state/updater.json", "{}");
+  await removeUpdater(host, "firewall-host");
+  assert.ok(!host.files.has("/opt/controlclaw/state/updater.json"));
+});
+
+test("an install.sh firewall's update reads the release it runs now, not the one recorded at install --console", async () => {
+  const sys = new FakeSys();
+  // Recorded as 0.15.0; its owner ran install.sh again to 0.16.0 since.
+  sys.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "0.15.0", script: true, steps: [] }));
+  sys.files.set("/opt/controlclaw/standalone/.installed", "");
+  sys.files.set("/etc/systemd/system/controlclaw-mitm-agent.service", "x");
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.16.0\n" });
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.1" }));
+  let out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.match(out.lines.join("\n"), /older than the 0\.16\.0 installed/);
+  // Which release is not clear: refused, never taken as unknown.
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.16.0\n0.17.0\n" });
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.18.0" }));
+  out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.match(out.lines.join("\n"), /is not clear/);
+  assert.ok(!sys.calls.some((c) => c.argv.some((a) => a.endsWith("install.sh"))));
+});
+
+test("after an update, the unit's own CLI is the new release's, checked like every asset; never another way", async () => {
+  const sys = new FakeSys();
+  const asked: string[] = [];
+  const file = (async (asset: string) => {
+    asked.push(asset);
+    return "/tmp/r1/controlclaw-0.15.2.tgz";
+  }) as unknown as typeof releaseFile;
+  // Not the unit's copy (run by hand), not forward, or a dev build: nothing.
+  assert.equal(await refreshUpdaterCli(sys, io(), "0.15.2", { self: "/usr/bin/controlclaw", file, current: "0.15.1" }), false);
+  assert.equal(await refreshUpdaterCli(sys, io(), "0.15.1", { self: UPDATER_CLI, file, current: "0.15.1" }), false);
+  assert.equal(await refreshUpdaterCli(sys, io(), "0.15.2", { self: UPDATER_CLI, file, current: "0.0.0-dev" }), false);
+  assert.deepEqual(asked, []);
+  // Written next to the old copy, synced, run once, then renamed over it.
+  const opts = { self: UPDATER_CLI, file, current: "0.15.1", node: "/usr/bin/node" };
+  sys.on("/usr/bin/node /usr/local/lib/controlclaw/controlclaw.new.mjs --version", { stdout: "0.15.2\n" });
+  const out = io();
+  assert.equal(await refreshUpdaterCli(sys, out, "0.15.2", opts), true);
+  assert.deepEqual(asked, ["controlclaw-0.15.2.tgz"]);
+  const next = "/usr/local/lib/controlclaw/controlclaw.new.mjs";
+  assert.deepEqual(sys.ran().slice(-6), [
+    "tar xzf /tmp/r1/controlclaw-0.15.2.tgz -C /tmp/r1 package/dist/index.js",
+    `install -m 0755 /tmp/r1/package/dist/index.js ${next}`,
+    `sync -- ${next}`,
+    `/usr/bin/node ${next} --version`,
+    `mv -f -- ${next} ${UPDATER_CLI}`,
+    "sync -- /usr/local/lib/controlclaw",
+  ]);
+});
+
+test("once the new copy is in place, a folder that cannot be synced is said, not a failure", async () => {
+  const sys = new FakeSys();
+  const file = (async () => "/tmp/r1/controlclaw-0.15.2.tgz") as unknown as typeof releaseFile;
+  sys.on("--version", { stdout: "0.15.2\n" });
+  sys.on("sync -- /usr/local/lib/controlclaw", { code: 1, stderr: "EIO" });
+  sys.on("sync -- /usr/local/lib/controlclaw/controlclaw.new.mjs", { code: 0 });
+  const out = io();
+  assert.equal(await refreshUpdaterCli(sys, out, "0.15.2", { self: UPDATER_CLI, file, current: "0.15.1", node: "/usr/bin/node" }), true);
+  assert.match(out.lines.join("\n"), /new copy is in place, but its folder could not be synced \(EIO\)/);
+  assert.doesNotMatch(out.lines.join("\n"), /keeps controlclaw/);
+});
+
+test("a refresh that fails anywhere leaves the unit's old copy as it was", async () => {
+  const file = (async () => "/tmp/r1/controlclaw-0.15.2.tgz") as unknown as typeof releaseFile;
+  const opts = { self: UPDATER_CLI, file, current: "0.15.1", node: "/usr/bin/node" };
+  const next = "/usr/local/lib/controlclaw/controlclaw.new.mjs";
+  for (const [step, answer, said] of [
+    ["install -m 0755", { code: 1, stderr: "No space left on device" }, /could not write it: No space left on device/],
+    ["sync -- /usr/local/lib/controlclaw/controlclaw.new.mjs", { code: 1, stderr: "I/O error" }, /could not sync it/],
+    ["--version", { stdout: "" }, /says it is nothing, not 0\.15\.2/],
+    ["--version", { stdout: "0.15.1\n" }, /says it is 0\.15\.1, not 0\.15\.2/],
+    ["--version", { code: 1, stderr: "SyntaxError" }, /does not run: SyntaxError/],
+  ] as const) {
+    const sys = new FakeSys();
+    sys.files.set(UPDATER_CLI, "the old copy");
+    sys.files.set(next, "half written");
+    sys.on("--version", { stdout: "0.15.2\n" });
+    sys.on(step, answer);
+    const bad = io();
+    assert.equal(await refreshUpdaterCli(sys, bad, "0.15.2", opts), false, step);
+    assert.match(bad.lines.join("\n"), /keeps controlclaw 0\.15\.1/);
+    assert.match(bad.lines.join("\n"), said);
+    assert.ok(!sys.ran().some((l) => l.startsWith("mv ")), "never moved over the old copy");
+    assert.equal(sys.files.get(UPDATER_CLI), "the old copy");
+    assert.ok(!sys.files.has(next), "the new one is removed");
+  }
+});
+
+test("install.sh stopped halfway (two release folders): the running release is its link's, and a retry goes through", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "0.15.1", script: true, steps: [] }));
+  sys.files.set("/opt/controlclaw/standalone/.installed", "");
+  sys.files.set("/etc/systemd/system/controlclaw-mitm-agent.service", "x");
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.1\n0.15.2\n" });
+  // install.sh moves the link only near its end: still the release it ran before.
+  sys.on("readlink -- /usr/local/bin/mitm-agent", { stdout: "/opt/controlclaw/rust/0.15.1/mitm-agent\n" });
+  assert.deepEqual(await scriptFirewall(sys), { release: "0.15.1", folders: 2 });
+  // Lower than the running one: refused.
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.0" }));
+  let out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.match(out.lines.join("\n"), /older than the 0\.15\.1 installed/);
+  // The retry of 0.15.2 goes on to install.sh (a dev build stops at the download, said so).
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.2" }));
+  out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.match(out.lines.join("\n"), /no release to update from/);
+  // Stopped after the link moved: on 0.15.2 by the link, but two folders: installed again, not "Already on".
+  sys.on("readlink -- /usr/local/bin/mitm-agent", { stdout: "/opt/controlclaw/rust/0.15.2/mitm-agent\n" });
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.2" }));
+  out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.doesNotMatch(out.lines.join("\n"), /Already on/);
+  assert.match(out.lines.join("\n"), /no release to update from/);
+  // install and install --console do not take a firewall halfway through a run: the Update finishes it.
+  sys.files.set("/c", "");
+  const adopt = io();
+  assert.equal(await adoptFirewall(sys, adopt, "https://c.example", "4F7K-92QD-XM3P"), null);
+  assert.match(adopt.lines.join("\n"), /last run here did not finish/);
+  assert.ok(!sys.calls.some((c) => c.argv.join(" ").includes("adopt --console")));
+  // One folder and the link on it: done already.
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.2\n" });
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.2" }));
+  assert.equal(await updateFromRequest(sys, io(), "/s", "firewall-host"), 0);
+  assert.equal(JSON.parse(sys.files.get("/s/update-result.json")!).outcome, "current");
+});
+
+test("a host firewall that runs no release (install.sh --from) is refused, as an agent's unknown release is", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "x", script: true, steps: [] }));
+  sys.files.set("/opt/controlclaw/standalone/.installed", "");
+  sys.files.set("/etc/systemd/system/controlclaw-mitm-agent.service", "x");
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "local-0123456789ab\n" });
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "9.9.9" }));
+  const out = io();
+  assert.equal(await updateFromRequest(sys, out, "/s", "firewall-host"), 1);
+  assert.match(out.lines.join("\n"), /runs local-0123456789ab, not a release: update it by hand with install\.sh/);
+  assert.ok(!sys.calls.some((c) => c.argv.some((a) => a.endsWith("install.sh"))));
+});
+
+test("an update answered by the unit's own copy refreshes it, also when already on that release", async () => {
+  const sys = new FakeSys();
+  sys.files.set(AGENT_VERSION_MARK, "0.15.2\n");
+  sys.files.set("/s/update-request.json", JSON.stringify({ version: "0.15.2" }));
+  const asked: string[] = [];
+  const file = (async (asset: string) => (asked.push(asset), "/tmp/r2/x.tgz")) as unknown as typeof releaseFile;
+  assert.equal(await updateFromRequest(sys, io(), "/s", "agent", undefined, { self: UPDATER_CLI, file, current: "0.15.1" }), 0);
+  assert.equal(JSON.parse(sys.files.get("/s/update-result.json")!).outcome, "current", "answered first");
+  assert.deepEqual(asked, ["controlclaw-0.15.2.tgz"]);
+});
+
+test("install --console on an install.sh firewall: the adopt command runs that release's binary, and WireGuard is not touched", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/opt/controlclaw/standalone/.installed", "");
+  sys.files.set("/etc/systemd/system/controlclaw-mitm-agent.service", "x");
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.0\n" });
+  sys.on("adopt --console", { stdout: `Adopted by Acme as vm_fw.\nThis firewall's key: ${FP}\n` });
+  sys.write("/c", "4F7K-92QD-XM3P\n", { mode: 0o600 });
+  const out = io();
+  assert.equal(await run(["install", "--console", "https://c.example", "--code-file", "/c"], out, sys), 0, out.lines.join("\n"));
+  const adopt = sys.calls.find((c) => c.argv.join(" ").includes("adopt --console"))!;
+  assert.equal(adopt.argv[3], "/opt/controlclaw/rust/0.15.0/mitm-agent");
+  assert.ok(sys.ran().includes("systemctl restart controlclaw-mitmproxy controlclaw-mitm-agent"));
+  assert.ok(!sys.ran().some((l) => /wg-quick|cc-wg0|install\.sh/.test(l)));
+  assert.equal(out.lines.filter((l) => l.includes(FP)).length, 1, "the key, once");
+  // Its owner ran install.sh again to 0.16.0 (the 0.15.0 folder is gone): read from the machine.
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.16.0\n" });
+  sys.calls = [];
+  assert.equal(await adoptFirewall(sys, io(), "https://other.example", "4F7K-92QD-XM3P"), FP);
+  assert.equal(sys.calls.find((c) => c.argv.join(" ").includes("adopt --console"))!.argv[3], "/opt/controlclaw/rust/0.16.0/mitm-agent");
+});
+
+test("an install.sh firewall removed with its own install.sh is forgotten, with the update unit", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "0.15.0", script: true, steps: [] }));
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-host.path", "x");
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-host.service", "x");
+  // install.sh --uninstall took the marker's unit away. A read changes nothing...
+  assert.equal(await firewallHere(sys), null);
+  assert.ok(sys.files.has("/etc/controlclaw/firewall.json"));
+  // ...install and uninstall forget it, and say so.
+  const said: string[] = [];
+  assert.equal(await firewallHere(sys, { forget: true, say: (l) => said.push(l) }), null);
+  assert.match(said.join(""), /is gone: forgot it/);
+  assert.ok(!sys.files.has("/etc/controlclaw/firewall.json"));
+  assert.ok(!sys.files.has("/etc/systemd/system/controlclaw-update-firewall-host.path"));
+  // So install starts over instead of saying it is installed already.
+  const out = io();
+  await run(["install", "--host"], out, sys);
+  assert.doesNotMatch(out.lines.join("\n"), /installed already/);
+});
+
+test("connect --console on a machine connected already: the console's part and the update unit again, no pairing, the vm-agent's release kept", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/etc/controlclaw/connect.json", JSON.stringify({ version: 1, mode: "remote", at: "x", user: null, firewall: { url: "http://fw:8801" }, ca: "/etc/controlclaw/ca.crt", steps: [] }));
+  sys.files.set("/etc/controlclaw/agent.json", JSON.stringify({ mode: "unmanaged", agent_id: "agent_1", state_dir: "/var/lib/cc", firewall: {} }));
+  sys.files.set("/var/lib/cc", "");
+  sys.modes.set("/var/lib/cc", { mode: 0o700, uid: 1000, gid: 1001 });
+  sys.files.set(AGENT_VERSION_MARK, "0.15.0\n");
+  const out = io();
+  assert.equal(await run(["connect", "--console", "https://console.example"], out, sys), 0, out.lines.join("\n"));
+  assert.match(out.lines.join("\n"), /Connected already: setting up the console's part again, with no pairing/);
+  assert.ok(sys.files.has("/etc/systemd/system/controlclaw-update-agent.path"));
+  assert.equal(sys.files.get(AGENT_VERSION_MARK), "0.15.0\n", "what the vm-agent runs stays as recorded");
+  assert.ok(!sys.calls.some((c) => c.argv.join(" ").includes("/pair")));
+  // A vm-agent whose release was never recorded: not guessed, and said.
+  sys.files.delete(AGENT_VERSION_MARK);
+  const none = io();
+  assert.equal(await run(["connect", "--console", "https://console.example"], none, sys), 0);
+  assert.ok(!sys.files.has(AGENT_VERSION_MARK));
+  assert.match(none.lines.join("\n"), /release is not recorded here[\s\S]*stay refused/);
+  // Pairing flags here would be dropped: refused instead.
+  const stray = io();
+  assert.equal(await run(["connect", "--console", "https://console.example", "--mode", "remote", "--code-file", "/x"], stray, sys), 2);
+  assert.match(stray.lines.join("\n"), /takes no --code-file, --mode/);
+  // Not connected: --firewall is still needed.
+  const bare = new FakeSys();
+  assert.equal(await run(["connect", "--console", "https://console.example"], io(), bare), 2);
 });

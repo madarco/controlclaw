@@ -137,15 +137,24 @@ test("connect --code: pairs, then installs the agent with the firewall's key, it
   assert.ok(ran.includes(`as claw write ${state}/vm_private_key.pem`));
   assert.ok(ran.includes("as claw write /home/claw/.config/systemd/user/openclaw-gateway.service.d/controlclaw.conf"));
   sys.calls = [];
+  // The update unit connect --console would have added for this agent goes too.
+  sys.files.set("/etc/systemd/system/controlclaw-update-agent.path", "x");
+  sys.files.set("/etc/systemd/system/controlclaw-update-agent.service", "x");
+  sys.files.set("/var/lib/controlclaw/agent-update/updater.json", "{}");
+  sys.files.set("/etc/controlclaw/vm-agent.version", "0.15.1\n");
   const d = io();
   assert.equal(await disconnect(sys, d, {}, fw.post), 0, d.lines.join("\n"));
+  for (const f of ["/etc/systemd/system/controlclaw-update-agent.path", "/etc/systemd/system/controlclaw-update-agent.service", "/var/lib/controlclaw/agent-update/updater.json", "/etc/controlclaw/vm-agent.version"]) {
+    assert.ok(!sys.files.has(f), f);
+  }
   const undo = sys.ran();
   assert.ok(undo.includes(`as claw remove ${state}/vm_private_key.pem`));
   assert.ok(undo.some((l) => l.startsWith("runuser -u claw -- ") && l.endsWith(`rm -rf -- ${state}`)), "the state folder goes as claw too");
   assert.match(d.lines.join("\n"), /The firewall forgot this machine \(agent_0a1b2c3d\)/);
   assert.equal(fw.unpaired[0]!.url, "http://fw.example.com:8801/unpair");
   assert.equal(fw.unpaired[0]!.body.agent_id, "agent_0a1b2c3d");
-  assert.deepEqual([...sys.files.keys()].sort(), [...before.keys()].sort());
+  // systemd's folder exists on any machine; here it is left only by the update unit files this test put there.
+  assert.deepEqual([...sys.files.keys()].filter((f) => f !== "/etc/systemd/system/").sort(), [...before.keys()].sort());
 });
 
 test("connect --code: with the firewall on this machine, the vm-agent listens on this machine's address for it alone", async () => {

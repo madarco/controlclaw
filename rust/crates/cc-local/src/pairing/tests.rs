@@ -275,7 +275,7 @@ fn the_agent_cannot_choose_its_address() {
 }
 
 #[test]
-fn a_request_replayed_from_another_address_is_refused_and_spends_the_code() {
+fn a_request_replayed_from_another_address_is_refused_and_keeps_the_code() {
     let (db, s) = service();
     let c = code(&db);
     // The machine says 203.0.113.7; the request arrives from somewhere else (on-path replay, or a
@@ -284,7 +284,10 @@ fn a_request_replayed_from_another_address_is_refused_and_spends_the_code() {
     let r = s.pair(&request(&c.code, &req("cf")).0, elsewhere).expect_err("refused");
     assert_eq!(r.0, 409);
     assert!(r.1.contains("pair-code --address"), "{}", r.1);
-    assert_eq!(pending(&db), 0, "a refusal after a match spends the code");
+    // The code stays: a replay cannot use it from elsewhere, and the real machine still can.
+    assert_eq!(pending(&db), 1, "a refusal for the address keeps the code");
+    s.pair(&request(&c.code, &req("c1")).0, IP)
+        .expect("paired from its own address");
     // With no source at all (an older CLI): refused before any code is tried, so it is kept.
     let c = code(&db);
     let mut r = req("d0");
@@ -401,7 +404,9 @@ fn no_cap_over_all_addresses_and_bad_requests_do_not_count() {
     let (db, s) = service();
     for i in 0..40u8 {
         let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, i));
-        assert_eq!(status(s.pair(&request("AAAA-BBBB-CCCC", &req("0f")).0, ip)), 401);
+        let mut r = req("0f");
+        r.source = Some(format!("198.51.100.{i}"));
+        assert_eq!(status(s.pair(&request("AAAA-BBBB-CCCC", &r).0, ip)), 401);
     }
     for _ in 0..12 {
         assert_eq!(status(s.pair(&json!({}), IP)), 400);
@@ -412,8 +417,8 @@ fn no_cap_over_all_addresses_and_bad_requests_do_not_count() {
 #[test]
 fn a_refusal_after_a_match_counts_like_a_wrong_code() {
     let (db, s) = service();
-    // The firewall's own address: refused for any code, and a match is spent and counted, so it
-    // confirms nothing for free.
+    // The firewall's own address: refused for any code, a match or not, with one answer, and
+    // counted, so it confirms nothing for free.
     db.lock()
         .execute("UPDATE agents SET private_ip = '203.0.113.7' WHERE role = 'mitm'", [])
         .expect("own ip");
@@ -536,7 +541,8 @@ async fn the_endpoint_over_http() {
         .send()
         .await
         .expect("send");
-    assert_eq!(r.status(), 401);
+    // Spent; from loopback, where no code names it, the answer is the address's (as for any code).
+    assert_eq!(r.status(), 409);
     let r = http.get(format!("{base}/pair")).send().await.expect("send");
     assert_eq!(r.status(), 404);
     let r = http
@@ -1060,4 +1066,23 @@ fn a_bad_id_or_mode_is_refused() {
     r.mode = Some("tunnel".into());
     let (body, _) = request(&c.code, &r);
     assert_eq!(status(s.pair(&body, IP)), 400);
+}
+
+#[test]
+fn a_refusal_for_the_address_keeps_the_code_and_says_the_same_for_a_wrong_one() {
+    let (db, s) = service();
+    // The machine says one address, the request comes from another (a container on the firewall's
+    // own machine, through docker0): refused, and the code stays for a try from the right address.
+    let c = code(&db).code;
+    let mut r = req("b1");
+    r.source = Some("172.17.0.1".into());
+    let right = s.pair(&request(&c, &r).0, IP).expect_err("refused");
+    assert_eq!(right.0, 409);
+    assert!(right.1.contains("No code was spent"), "{}", right.1);
+    assert_eq!(pending(&db), 1, "the code is kept");
+    // A wrong code from there gets the same answer: the refusal confirms no guess.
+    let wrong = s.pair(&request("AAAA-BBBB-CCCC", &r).0, IP).expect_err("refused");
+    assert_eq!((wrong.0, wrong.1.clone()), (right.0, right.1.clone()));
+    // From the right address the kept code pairs.
+    assert!(s.pair(&request(&c, &req("b2")).0, IP).is_ok());
 }

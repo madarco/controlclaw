@@ -285,6 +285,7 @@ async fn main() {
                 service: "controlclaw-mitmproxy".into(),
                 action_timeout: Duration::from_secs(30),
                 proxy_port: ControlOptions::proxy_port_here(),
+                adopted: core::adopted::marker(&cfg.keys_dir).is_some(),
             },
             reg.commands,
             app.runner.clone(),

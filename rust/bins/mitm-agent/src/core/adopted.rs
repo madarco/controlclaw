@@ -503,16 +503,18 @@ impl Adopted {
         if change_id.is_some() {
             let _ = self.write_changes(&changes);
         }
+        let outcome = update_outcome(ok, v.get("outcome").and_then(Value::as_str), &message);
+        let mut d = Map::new();
+        if let Some(id) = change_id {
+            d.insert("changeId".into(), json!(id));
+        }
+        d.insert("outcome".into(), json!(outcome));
         vec![CommandResult {
             command_id: format!("adopted.updated:{version}"),
             ok,
             status: if ok { "applied" } else { "failed" }.into(),
             message,
-            data: change_id.map(|id| {
-                let mut d = Map::new();
-                d.insert("changeId".into(), json!(id));
-                d
-            }),
+            data: Some(d),
         }]
     }
 
@@ -548,7 +550,7 @@ impl Adopted {
         let mut m = Map::new();
         let Some(marker) = &self.marker else { return m };
         let b = AdoptedBeat {
-            version: self.agent_version.clone(),
+            version: release_version(option_env!("CC_BUILD_VERSION"), &self.agent_version),
             install: marker.install.clone(),
             updater: self.state_dir.join(UPDATER_MARKER).exists(),
         };
@@ -658,6 +660,36 @@ pub fn plain_name(n: &str) -> bool {
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
         && b.iter()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// What the host's update did, for the console (`data.outcome` on `adopted.updated:<version>`):
+/// `installed`, `current` (on that release already: nothing installed) or `failed`, with the
+/// reason in the result's `message`. The update unit says so itself (controlclaw 0.15.1 on); an
+/// older one's answer is read from `ok` and its "Already on" message.
+pub fn update_outcome(ok: bool, said: Option<&str>, message: &str) -> &'static str {
+    match (ok, said) {
+        (false, _) => "failed",
+        (true, Some("current")) => "current",
+        (true, Some("installed")) => "installed",
+        (true, _) if message.starts_with("Already on ") => "current",
+        (true, _) => "installed",
+    }
+}
+
+/// The release this firewall runs, as its console shows it and compares updates with: the build's
+/// stamp when it is a release (`major.minor.patch`, as `build-release.sh` sets it), else
+/// `MITM_AGENT_VERSION` (which defaults to the crate's 0.1.0, no release).
+pub fn release_version(stamp: Option<&str>, fallback: &str) -> String {
+    match stamp {
+        Some(v)
+            if v.split('.').count() == 3
+                && v.split('.')
+                    .all(|p| !p.is_empty() && p.len() <= 6 && p.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            v.to_string()
+        }
+        _ => fallback.to_string(),
+    }
 }
 
 /// A release version: letters, digits, `.`, `+` and `-`, at most 40.

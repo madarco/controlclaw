@@ -17,7 +17,10 @@
 //!   requests cannot get past it. There is no cap over all addresses: anyone could use one to block
 //!   every pairing, and with 60 bits and a 10-minute code even a million tries a minute from many
 //!   addresses find one with odds of about 1 in 10^11. Once a code has matched, any refusal spends
-//!   it and counts, so a refusal never confirms a guess for free.
+//!   it and counts, so a refusal never confirms a guess for free. One exception: a request from an
+//!   address where no agent can be (and no tunnel or address code to place it) is refused with the
+//!   same answer whether a code matched or not. That confirms nothing and counts, and keeps the code
+//!   for the machine to use from its own address.
 //! - The firewall keeps the plain code until it is used or expires (it needs it to check the
 //!   HMAC), in `local.db`, which only the firewall's user can read.
 //! - **What it pairs.** A code is for an OpenClaw machine (`openclaw`, the default) or for the brain
@@ -682,6 +685,16 @@ impl PairService {
                 found = Some(row);
             }
         }
+        // Where the request came from refuses it when nothing else could place the agent: no tunnel
+        // asked for, and no code naming the agent's address. Answered the same whether a code
+        // matched or not, so it confirms no guess (and counts as a failure), and a code that matched
+        // is kept: the address is the machine's to fix, the code was right.
+        if wg_key.is_none()
+            && let Err(e) = &from
+            && found.as_ref().is_none_or(|row| row.3.is_none())
+        {
+            return Err(refuse(409, format!("{e} No code was spent on this.")));
+        }
         let Some((code_id, code, code_name, code_address, replace, code_role, code_agent_id)) = found else {
             return Err(refuse(
                 401,
@@ -689,7 +702,7 @@ impl PairService {
             ));
         };
         // From here the code matched: a refusal spends it and counts as a failure, so a refusal
-        // never confirms a guess for free.
+        // never confirms a guess for free (the address refusal above keeps it: it said nothing).
         let spend = |tx: rusqlite::Transaction, r: Refusal| -> Refusal {
             let _ = tx.execute("DELETE FROM pairing_codes WHERE id = ?1", [code_id]);
             let _ = tx.commit();

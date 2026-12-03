@@ -12,7 +12,8 @@ import { WG_UNIT } from "./capture/remote.js";
 import { agentKeypair, wgKeypair, caFingerprint, httpPost, normalizeCode, onThisMachine, type Paired, type Post, pair, pairUrl, sourceToward, unpair } from "./pair.js";
 import { type Check, dnsAnswers, ipv4Of, proxyAnswers, splitHostPort } from "./probe.js";
 import { vmAgentOrRelease } from "./release.js";
-import { type ConnectRecord, loadFirewall, loadRecord, type Mode, Recorder, ROOT_RECORD, recordPath, stateDir, sudoUserRecord, undoAll } from "./state.js";
+import { AGENT_VERSION_MARK, firewallHere, removeUpdater } from "./adopt.js";
+import { type ConnectRecord, loadRecord, type Mode, scriptFirewall, Recorder, ROOT_RECORD, recordPath, stateDir, sudoUserRecord, undoAll } from "./state.js";
 import { type Sys, type User, userByUid } from "./sys.js";
 import { firewallCheck, upChecks } from "./up.js";
 
@@ -395,6 +396,9 @@ async function unpairFrom(fw: ConnectRecord["firewall"], io: Io, post: Post): Pr
   if (!fw.agentId) return;
   const r = fw.unpair ? await unpair(fw.url, fw.agentId, fw.unpair, post) : "no secret was kept";
   if (r === null) io.out(`  The firewall forgot this machine (${fw.agentId}).`);
+  // The firewall answers this both when it removed the agent already (in the console or the panel)
+  // and when the secret kept here is not its one: it cannot be told which.
+  else if (/no such agent/i.test(r)) io.out(`  The firewall does not list this machine as ${fw.agentId} with the secret kept here: it was removed there already, or paired again since. If the console or the panel still shows it, remove it there.`);
   else io.out(`  ! The firewall still lists this machine as ${fw.agentId} (${r}); remove it there if it is not coming back.`);
 }
 
@@ -406,6 +410,13 @@ export async function disconnect(sys: Sys, io: Io, opts: { force?: boolean; rest
     if (code !== null) return code;
   }
   if (!record) {
+    // The firewall's own machine: disconnect is for an agent's. Say what removes the firewall.
+    if ((await firewallHere(sys)) || (await scriptFirewall(sys))) {
+      io.out("Not connected: this machine runs the firewall, not an agent.");
+      io.out("  To take the firewall off a console, press Remove this firewall on the console's Firewall page.");
+      io.out("  To remove it from this machine: sudo controlclaw uninstall --purge, then, for one you installed with install.sh, its install.sh --uninstall --purge.");
+      return 0;
+    }
     io.out("Not connected.");
     return 0;
   }
@@ -415,6 +426,13 @@ export async function disconnect(sys: Sys, io: Io, opts: { force?: boolean; rest
   io.out(`Removing ${record.mode} mode, the CA${record.captureOnly ? "" : " and the vm-agent"}${record.mode === "local" ? ", and stopping the containers (their data stays)" : ""}`);
   await unpairFrom(record.firewall, io, post);
   const failed = await undoAll(sys, record, io.err);
+  // The update unit `connect --console` added for this agent: nothing is left for it to update.
+  // Only once the rest is undone: an agent still connected keeps its updates.
+  if (sys.euid === 0 && !failed) {
+    await removeUpdater(sys, "agent");
+    sys.unlinkFile(AGENT_VERSION_MARK);
+    for (const d of ["/var/lib/controlclaw/agent-update", "/var/lib/controlclaw", "/etc/controlclaw"]) sys.removeEmptyDir(d);
+  }
   // Only once the vm-agent is gone: one still running could write its settings back over it.
   if (before !== null && record.configBackup && !failed) await restoreConfig(sys, io, record.configBackup, before);
   else if (before !== null && failed && record.configBackup) {
@@ -445,7 +463,7 @@ export async function status(sys: Sys, io: Io, opts: { json?: boolean }): Promis
     const code = await asSetupUser(sys, io, ["status", ...(opts.json ? ["--json"] : [])]);
     if (code !== null) return code;
   }
-  const fw = loadFirewall(sys);
+  const fw = await firewallHere(sys);
   if (!record) {
     const c = fw ? await firewallCheck(sys, fw.project, fw.kind) : null;
     if (opts.json) io.out(JSON.stringify({ connected: false, ...(c ? { firewall: { kind: fw!.kind, ...c } } : {}) }));

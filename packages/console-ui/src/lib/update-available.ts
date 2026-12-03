@@ -61,6 +61,12 @@ export type UpdateAvailableView = {
   changes: ReleaseChanges;
 };
 
+/**
+ * A machine the organization runs: its last answer to an update, in one line (`adoptedUpdateOutcome`
+ * in the console). `info` is "Already on 0.15.0": nothing was installed.
+ */
+export type UpdateOutcomeView = { tone: "ok" | "info" | "bad"; text: string; at: string };
+
 export const NO_CHANGES: ReleaseChanges = { lines: [], more: 0 };
 
 export const UNKNOWN_AVAILABLE: UpdateAvailableView = {

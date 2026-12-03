@@ -5,9 +5,9 @@ import { connect, type Io } from "./commands.js";
 import { composeIn, containerHealthy, dockerProblem, ensureImage, waitFor } from "./fwcontainer.js";
 import { DEFAULT_OPENCLAW_IMAGE, GATEWAY_PORT, NODE_UID, OPENCLAW_ENV, setUpOpenClaw } from "./local.js";
 import { gatherFacts } from "./doctor.js";
-import { loadFirewall } from "./state.js";
+import { firewallHere } from "./adopt.js";
 import { type Sys, userByName } from "./sys.js";
-import { connectHere, type HereNet } from "./up.js";
+import { connectHere, type HereNet, SCRIPT_FIREWALL_HERE, scriptFirewall } from "./up.js";
 import { realNet } from "./commands.js";
 
 /**
@@ -69,6 +69,12 @@ export async function openclawInstall(sys: Sys, io: Io, o: OpenClawInstallOpts, 
     io.err("OpenClaw is on this machine already: connect it with controlclaw connect.");
     return 1;
   }
+  // A firewall install.sh put here cannot take an OpenClaw on its own machine: said before one is installed.
+  const fw = await firewallHere(sys);
+  if (!o.firewall && (fw?.script || (!fw && (await scriptFirewall(sys))))) {
+    io.err(SCRIPT_FIREWALL_HERE);
+    return 1;
+  }
   const made = o.host ? await installOnHost(sys, io, o) : await installInDocker(sys, io, o);
   if (made !== 0) return made;
   io.out("");
@@ -76,7 +82,7 @@ export async function openclawInstall(sys: Sys, io: Io, o: OpenClawInstallOpts, 
     io.out(`Connecting it to the firewall at ${o.firewall}`);
     return connect(sys, io, { firewall: o.firewall, mode: o.host ? "host" : "docker", name: o.name, vmAgent: o.vmAgent, user: o.host ? (o.user ?? "openclaw") : undefined }, net);
   }
-  if (loadFirewall(sys)?.kind === "docker") {
+  if (fw?.kind === "docker") {
     io.out("Connecting it to the firewall on this machine");
     return connectHere(sys, io, { mode: o.host ? "host" : "docker", name: o.name, vmAgent: o.vmAgent, user: o.host ? (o.user ?? "openclaw") : undefined }, net);
   }

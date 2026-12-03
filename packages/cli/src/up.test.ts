@@ -12,7 +12,7 @@ import type { Ask } from "./menu.js";
 import { open, type OpenNet } from "./open.js";
 import { hmacHex, normalizeCode, type Post, REQUEST_TAG, RESPONSE_TAG } from "./pair.js";
 import { loadFirewall, loadRecord } from "./state.js";
-import type { FakeSys } from "./sys.js";
+import { FakeSys } from "./sys.js";
 import { connectHere, type HereNet, installFirewall, uninstall, upAll, UP_GATEWAY_IP, upCompose, upHere, wireguardEndpoint } from "./up.js";
 
 function io(): Io & { lines: string[] } {
@@ -157,8 +157,13 @@ test("install: starts the firewall, opens the panel and prints a code for other 
   assert.match(st.lines.join("\n"), /Not connected.\n  ✓ firewall container \(installed here\): running/);
 
   sys.calls = [];
+  // The update unit `install --console` would have added goes with the firewall.
+  const unit = "/etc/systemd/system/controlclaw-update-firewall-docker.path";
+  sys.files.set(unit, "x");
+  sys.files.set(unit.replace(".path", ".service"), "x");
   const u = io();
   assert.equal(await uninstall(sys, u, { purge: true }, fw.net.post), 0, u.lines.join("\n"));
+  assert.ok(!sys.files.has(unit) && !sys.files.has(unit.replace(".path", ".service")));
   assert.ok(sys.ran().includes(`${FW} down`));
   assert.ok(sys.ran().includes("docker volume rm controlclaw-firewall_firewall"));
   assert.deepEqual([...sys.files.keys()].sort(), [...before.keys()].sort());
@@ -340,7 +345,7 @@ test("up --all without sudo: everything in the user's folders, the vm-agent a us
   hostFw.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "0.10.0", steps: [] }));
   const o4 = io();
   assert.equal(await upAll(hostFw, o4, { vmAgent: "/opt/vm-agent" }, fw.net), 1);
-  assert.match(o4.lines.join("\n"), /installed with install.sh/);
+  assert.match(o4.lines.join("\n"), /installed with install --host/);
   for (const m of [remote, hostFw]) assert.ok(!m.ran().some((l) => l.includes(" up -d ") || l.includes("docker pull")));
 });
 
@@ -563,4 +568,94 @@ test("install --wireguard: the tunnel's settings, NET_ADMIN, and the UDP port an
   assert.deepEqual(wireguardEndpoint("203.0.113.7:4000"), { host: "203.0.113.7", port: 4000 });
   assert.equal(wireguardEndpoint("fw.example.com"), null);
   assert.equal(wireguardEndpoint("203.0.113.7:0"), null);
+});
+
+/** A machine where install.sh put the firewall by hand (with --wireguard), before any controlclaw. */
+function scriptMachine(): FakeSys {
+  const sys = new FakeSys();
+  sys.euid = 0;
+  sys.files.set("/opt/controlclaw/standalone/.installed", "");
+  sys.files.set("/etc/systemd/system/controlclaw-mitm-agent.service", "[Unit]\n");
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.0\n" });
+  return sys;
+}
+
+test("install on a machine install.sh set up: its firewall is used as it is, install.sh is not run again", async () => {
+  const sys = scriptMachine();
+  const out = io();
+  const { net } = firewall("10.0.0.9");
+  assert.equal(await installFirewall(sys, out, { noOpen: true }, net), 0);
+  assert.ok(!sys.calls.some((c) => c.argv.some((a) => a.endsWith("install.sh"))), "install.sh is not run: its --wireguard stays");
+  assert.ok(!sys.calls.some((c) => c.argv[0] === "docker"));
+  const rec = loadFirewall(sys)!;
+  assert.deepEqual([rec.kind, rec.image, rec.script], ["host", "0.15.0", true]);
+  assert.match(out.lines.join("\n"), /installed with install\.sh runs here \(0\.15\.0\): it is used as it is/);
+  // Again, with no flag: the one here, whichever way it was installed.
+  assert.equal(await installFirewall(sys, io(), { noOpen: true }, net), 0);
+  // --docker, or options it would not apply, are refused.
+  const other = scriptMachine();
+  assert.equal(await installFirewall(other, io(), { docker: true, noOpen: true }, net), 1);
+  assert.equal(await installFirewall(other, io(), { listen: "10.0.0.2", noOpen: true }, net), 2);
+  // Without root: refused, nothing recorded.
+  const user = scriptMachine();
+  user.euid = 1000;
+  assert.equal(await installFirewall(user, io(), { noOpen: true }, net), 1);
+  assert.equal(loadFirewall(user), null);
+  // uninstall leaves it to its own install.sh, and says how; the update unit this CLI added goes.
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-host.path", "x");
+  sys.files.set("/etc/systemd/system/controlclaw-update-firewall-host.service", "x");
+  const u = io();
+  assert.equal(await uninstall(sys, u, { purge: true }), 0);
+  assert.match(u.lines.join("\n"), /install\.sh --uninstall --purge/);
+  assert.ok(!sys.files.has("/etc/systemd/system/controlclaw-update-firewall-host.path"));
+  assert.ok(sys.calls.some((c) => c.argv.join(" ") === "systemctl disable --now controlclaw-update-firewall-host.path"));
+  assert.equal(loadFirewall(sys), null);
+  assert.ok(!sys.calls.some((c) => c.argv.some((a) => a.endsWith("install.sh"))));
+});
+
+test("install.sh's release unclear (an interrupted run left another folder): refused, never installed again", async () => {
+  const sys = scriptMachine();
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.0\n0.15.1\n" });
+  const out = io();
+  assert.equal(await installFirewall(sys, out, { noOpen: true }, firewall("10.0.0.9").net), 1);
+  assert.match(out.lines.join("\n"), /not clear/);
+  assert.ok(!sys.calls.some((c) => c.argv.some((a) => a.endsWith("install.sh")) || c.argv[0] === "docker"));
+  // A `.new` folder a run was staging is not a release.
+  sys.on("ls -1 /opt/controlclaw/rust", { stdout: "0.15.0\n0.15.1.new\n" });
+  assert.equal(await installFirewall(sys, io(), { noOpen: true }, firewall("10.0.0.9").net), 0);
+  assert.equal(loadFirewall(sys)!.image, "0.15.0");
+});
+
+test("up --all or up --here on an install.sh firewall's machine: refused before it is touched or joined", async () => {
+  for (const argv of [["up", "--all", "--console", "https://c.example", "--code-file", "/c"], ["up", "--here"]]) {
+    const sys = scriptMachine();
+    sys.files.set("/c", "4F7K-92QD-XM3P\n");
+    const out = io();
+    assert.equal(await run(argv, out, sys), 1, argv.join(" "));
+    assert.match(out.lines.join("\n"), /cannot pair with it/);
+    assert.ok(!sys.calls.some((c) => c.argv.join(" ").includes("mitm-agent adopt")));
+    assert.equal(loadFirewall(sys), null);
+  }
+});
+
+test("an OpenClaw on the machine of an install.sh firewall: said before anything is installed", async () => {
+  const sys = scriptMachine();
+  const out = io();
+  assert.equal(await run(["openclaw", "install"], out, sys), 1);
+  assert.match(out.lines.join("\n"), /cannot pair with it[\s\S]*--mode remote/);
+  assert.ok(!sys.calls.some((c) => c.argv.includes("pull") || c.argv.includes("up")), "no OpenClaw installed");
+  const c = io();
+  assert.equal(await connectHere(sys, c, {}, firewall("10.0.0.9").net), 1);
+  assert.match(c.lines.join("\n"), /cannot pair with it/);
+});
+
+test("OpenClaw next to a firewall install --host made: the removal it names is controlclaw uninstall", async () => {
+  const sys = new FakeSys();
+  sys.files.set("/etc/controlclaw/firewall.json", JSON.stringify({ version: 1, kind: "host", at: "x", image: "0.15.1", installer: "/x/install.sh", steps: [] }));
+  const out = io();
+  assert.equal(await connectHere(sys, out, {}, firewall("10.0.0.9").net), 1);
+  const text = out.lines.join("\n");
+  assert.match(text, /installed with install --host/);
+  assert.match(text, /remove this firewall first \(controlclaw uninstall\)/);
+  assert.doesNotMatch(text, /its install\.sh --uninstall/);
 });

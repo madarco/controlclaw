@@ -15,7 +15,8 @@ import {
 import type { VmUpdateProgress } from "../lib/vm-states";
 import type { BoxSoftwareView } from "../lib/software-schema";
 import type { ReleaseChanges } from "../lib/releases";
-import type { UpdateAvailableView } from "../lib/update-available";
+import type { UpdateAvailableView, UpdateOutcomeView } from "../lib/update-available";
+import { softwareDate } from "../lib/software-schema";
 import { availableLine, clockTime, updateRunLine } from "../lib/update-lines";
 
 /**
@@ -238,8 +239,14 @@ export function UpdateControl({
   className,
   testId,
   lineTestId,
+  offer = true,
 }: {
   available: UpdateAvailableView | null | undefined;
+  /**
+   * False: only the line ("Up to date"), no button. A machine the organization runs is offered Update
+   * only when a newer release exists (`newerOnly`): its code would be spent on nothing otherwise.
+   */
+  offer?: boolean;
   /** A run is in flight: the button says so and the availability answer is withheld. */
   running: boolean;
   /** Spinner on the button: a run in flight, or one being asked for. */
@@ -253,6 +260,7 @@ export function UpdateControl({
   return (
     <span className={cn("flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1", className)}>
       <UpdateAvailableLine available={available} running={running} testId={lineTestId} />
+      {offer ? (
       <Button
         size="sm"
         variant={available?.state === "available" && !running ? "default" : "outline"}
@@ -263,7 +271,39 @@ export function UpdateControl({
         {spinning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
         {running ? "Updating…" : "Update"}
       </Button>
+      ) : null}
     </span>
+  );
+}
+
+/** Whether Update is offered: always, or with `newerOnly` only while a newer release exists (or a run is on). */
+export function offersUpdate(view: { newerOnly?: boolean; available: UpdateAvailableView | null } | null | undefined, running: boolean): boolean {
+  if (!view?.newerOnly || running) return true;
+  return view.available?.state !== "current";
+}
+
+/**
+ * A machine the organization runs: its last answer to an update, under the Update button. "Already
+ * on 0.15.0" says nothing was installed; a failure says why, in the machine's words when it gave
+ * them. Hidden while a run is on.
+ */
+export function UpdateOutcomeLine({ outcome, running, className, testId }: { outcome: UpdateOutcomeView | null | undefined; running: boolean; className?: string; testId?: string }) {
+  if (!outcome || running) return null;
+  const when = Number.isNaN(Date.parse(outcome.at)) ? null : `${outcome.at.slice(11, 16)} UTC, ${softwareDate(outcome.at)}`;
+  return (
+    <p
+      className={cn(
+        "m-0 max-w-[75ch] text-[12.5px] break-words",
+        outcome.tone === "bad" ? "rounded-lg border border-block-border bg-block-soft px-3 py-2 text-block-fg" : "text-ink-2",
+        className,
+      )}
+      data-testid={testId}
+      data-tone={outcome.tone}
+    >
+      <span className="font-semibold">Last update: </span>
+      {outcome.text}
+      {when ? <span className={outcome.tone === "bad" ? undefined : "text-ink-2"}> ({when})</span> : null}
+    </p>
   );
 }
 

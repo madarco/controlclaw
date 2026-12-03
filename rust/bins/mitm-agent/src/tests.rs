@@ -100,6 +100,7 @@ async fn heartbeat_runs_commands_and_reports_them() {
             service: "controlclaw-mitmproxy".into(),
             action_timeout: Duration::from_secs(5),
             proxy_port: None,
+            adopted: false,
         },
         commands,
         a.runner.clone(),

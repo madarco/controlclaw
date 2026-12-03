@@ -38,6 +38,10 @@ pub struct ControlOptions {
     pub action_timeout: Duration,
     /// Where no systemd runs the proxy (the firewall's container): its port, which answers for it.
     pub proxy_port: Option<std::net::SocketAddr>,
+    /// A firewall the organization runs (`adopted.json`): a console that keeps refusing it removed
+    /// it, and it beats less often then ([`REFUSED_FOR`]). A firewall ControlClaw created keeps its
+    /// beat whatever the console answers.
+    pub adopted: bool,
 }
 
 impl ControlOptions {
@@ -60,6 +64,11 @@ struct Inner {
     backoff: Duration,
     next_attempt: Option<Instant>,
     down: bool,
+    /// Since when the console has refused this firewall (HTTP 401 or 403), unbroken.
+    refused_since: Option<Instant>,
+    /// [`REFUSED_FOR`]; shorter in tests, which cannot wait hours (nor go back hours on a clock that
+    /// starts at boot).
+    refused_for: Duration,
 }
 
 pub struct FirewallControl {
@@ -92,6 +101,8 @@ impl FirewallControl {
                 backoff: Duration::ZERO,
                 next_attempt: None,
                 down: false,
+                refused_since: None,
+                refused_for: REFUSED_FOR,
             }),
             soon: Notify::new(),
         })
@@ -245,7 +256,7 @@ impl FirewallControl {
         let answer = match answer {
             Ok(a) if (200..300).contains(&a.status) => a,
             Ok(a) => {
-                self.fail(&format!("HTTP {}", a.status));
+                self.fail_with(&format!("HTTP {}", a.status), matches!(a.status, 401 | 403));
                 return None;
             }
             Err(e) => {
@@ -266,6 +277,7 @@ impl FirewallControl {
             }
             i.backoff = Duration::ZERO;
             i.next_attempt = None;
+            i.refused_since = None;
         }
         let c = answer.body.get("command")?.as_object()?;
         let id = c.get("id")?.as_str()?.to_string();
@@ -275,11 +287,43 @@ impl FirewallControl {
     }
 
     fn fail(&self, reason: &str) {
+        self.fail_with(reason, false);
+    }
+
+    /// `refused`: the console answered 401 or 403. On an adopted firewall, past [`REFUSED_FOR`] of
+    /// nothing else the console does not know it any more (it was removed there): it beats every
+    /// [`REFUSED_RETRY`] instead of every minute, and the log says what removes it from this machine.
+    /// The first good answer ends it. A firewall ControlClaw created never slows down: a console
+    /// that refuses every firewall for a while (its database, a bad deploy) must get them back at
+    /// once, for an emergency stop or a code above all.
+    fn fail_with(&self, reason: &str, refused: bool) {
+        let refused = refused && self.opts.adopted;
         let Ok(mut i) = self.inner.lock() else { return };
+        let now = Instant::now();
+        if !refused {
+            i.refused_since = None;
+        } else if i.refused_since.is_none() {
+            i.refused_since = Some(now);
+        }
+        let refused_for = i.refused_for;
+        let given_up = i.refused_since.is_some_and(|t| now.duration_since(t) >= refused_for);
+        let cap = if given_up {
+            REFUSED_RETRY
+        } else {
+            Duration::from_secs(60)
+        };
+        if given_up && i.backoff < REFUSED_RETRY {
+            tracing::warn!(
+                "[firewall] the console has refused this firewall for {} hours ({reason}): it was removed there, or its key changed. Asking again every {} minutes. To take it off this machine: sudo controlclaw uninstall --purge, then, for one installed with install.sh, its install.sh --uninstall --purge.",
+                refused_for.as_secs() / 3600,
+                REFUSED_RETRY.as_secs() / 60
+            );
+            i.backoff = REFUSED_RETRY;
+        }
         i.backoff = if i.backoff.is_zero() {
             Duration::from_secs(5)
         } else {
-            (i.backoff * 2).min(Duration::from_secs(60))
+            (i.backoff * 2).min(cap)
         };
         i.next_attempt = Some(Instant::now() + i.backoff);
         if !i.down {
@@ -288,6 +332,14 @@ impl FirewallControl {
         }
     }
 }
+
+/// How long the console refuses an adopted firewall before it is taken as removed there: hours, so
+/// an outage of the console (which answers 401 when it cannot read its database) is not taken for it.
+const REFUSED_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often an adopted firewall the console refuses asks again, after [`REFUSED_FOR`]: half as often
+/// as its slowest retry otherwise, and soon enough that a console back after a long outage reaches
+/// it within two minutes.
+const REFUSED_RETRY: Duration = Duration::from_secs(2 * 60);
 
 /// The proxy where no systemd runs it: `active` when its port takes a connection within 2 s.
 pub async fn proxy_by_port(addr: std::net::SocketAddr) -> &'static str {
@@ -307,6 +359,14 @@ mod tests {
     use serde_json::json;
 
     async fn control(console: &FakeConsole, commands: Commands) -> (tempfile::TempDir, Arc<FirewallControl>) {
+        control_as(console, commands, false).await
+    }
+
+    async fn control_as(
+        console: &FakeConsole,
+        commands: Commands,
+        adopted: bool,
+    ) -> (tempfile::TempDir, Arc<FirewallControl>) {
         let d = tempfile::tempdir().expect("dir");
         BoxKeys::write(&d.path().join("keys"), "fw_1", "fw.example").expect("keys");
         let runner = RecordingRunner::new();
@@ -319,6 +379,7 @@ mod tests {
                 service: "controlclaw-mitmproxy".into(),
                 action_timeout: Duration::from_secs(5),
                 proxy_port: None,
+                adopted,
             },
             commands,
             Arc::new(runner),
@@ -360,6 +421,83 @@ mod tests {
         assert_eq!(b[1]["results"][0]["command_id"], json!("r20"));
         c.clone().tick().await;
         assert!(beats(&console)[2].get("results").is_none());
+    }
+
+    /// One beat now, whatever the backoff says.
+    async fn beat_now(c: &Arc<FirewallControl>) {
+        c.inner.lock().expect("lock").next_attempt = None;
+        c.clone().tick().await;
+    }
+
+    /// As if the console had refused this firewall for longer than [`REFUSED_FOR`] already.
+    fn refused_for_hours(c: &Arc<FirewallControl>) {
+        c.inner.lock().expect("lock").refused_for = Duration::ZERO;
+    }
+
+    #[tokio::test]
+    async fn an_adopted_firewall_the_console_keeps_refusing_beats_slower_until_it_answers() {
+        let console = FakeConsole::start().await.expect("console");
+        console.answer(
+            "/api/vm-agent/firewall",
+            vec![
+                (401, json!({})),
+                (403, json!({})),
+                (403, json!({})),
+                (500, json!({})),
+                (401, json!({})),
+                (200, json!({"command": null})),
+            ],
+        );
+        let (_d, c) = control_as(&console, Commands::default(), true).await;
+        beat_now(&c).await;
+        assert!(
+            c.inner.lock().expect("lock").refused_since.is_some(),
+            "a 401 is a refusal"
+        );
+        beat_now(&c).await;
+        assert!(
+            c.inner.lock().expect("lock").backoff <= Duration::from_secs(60),
+            "not slow before hours"
+        );
+        refused_for_hours(&c);
+        beat_now(&c).await;
+        assert_eq!(
+            c.inner.lock().expect("lock").backoff,
+            REFUSED_RETRY,
+            "403 for hours: slow"
+        );
+        // A 500 is not a refusal: back to the usual retries.
+        beat_now(&c).await;
+        assert!(c.inner.lock().expect("lock").refused_since.is_none());
+        assert!(c.inner.lock().expect("lock").backoff <= Duration::from_secs(60));
+        refused_for_hours(&c);
+        beat_now(&c).await;
+        assert_eq!(c.inner.lock().expect("lock").backoff, REFUSED_RETRY);
+        // The first good answer ends it at once.
+        beat_now(&c).await;
+        let i = c.inner.lock().expect("lock");
+        assert!(i.refused_since.is_none() && i.backoff.is_zero() && i.next_attempt.is_none());
+        assert_eq!(beats(&console).len(), 6);
+    }
+
+    #[tokio::test]
+    async fn a_firewall_controlclaw_created_never_slows_down_whatever_the_console_answers() {
+        let console = FakeConsole::start().await.expect("console");
+        console.answer(
+            "/api/vm-agent/firewall",
+            vec![(401, json!({})), (401, json!({})), (403, json!({}))],
+        );
+        let (_d, c) = control_as(&console, Commands::default(), false).await;
+        beat_now(&c).await;
+        assert!(c.inner.lock().expect("lock").refused_since.is_none());
+        c.inner.lock().expect("lock").backoff = Duration::from_secs(40);
+        beat_now(&c).await;
+        beat_now(&c).await;
+        assert_eq!(
+            c.inner.lock().expect("lock").backoff,
+            Duration::from_secs(60),
+            "its minute, as before"
+        );
     }
 
     #[tokio::test]

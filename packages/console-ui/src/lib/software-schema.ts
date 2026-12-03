@@ -114,6 +114,13 @@ export function softwareChanged(prev: VmSoftware | null | undefined, next: VmSof
 
 // ---- what the console shows ----
 
+/**
+ * A machine the organization runs (BYOC): what it says itself. It sends no `software` report, so its
+ * release comes from the firewall's beat (`adopted.version`) or, for an agent, from its last
+ * successful update; OpenClaw's version from the agent's `/status`. Null where it has not said.
+ */
+export type MachineSoftwareView = { version: string | null; openclaw?: string | null };
+
 export type BoxSoftwareView = {
   rebootRequired?: boolean;
   bootedAt?: string;

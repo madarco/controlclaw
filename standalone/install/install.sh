@@ -590,6 +590,9 @@ if [ "$WG" = 1 ]; then
   echo "          remote agents: controlclaw connect --mode remote --firewall http://<this firewall>:8801"
   echo "          the proxy and DNS answer them on $WG_IP"
 fi
+echo "  console: to run it from a ControlClaw console, put Node 22 or newer and the CLI here"
+echo "          (sudo npm i -g controlclaw), then: sudo controlclaw install --console <console address> --code -"
+echo "          It uses this firewall as it is, with these options (WireGuard too)."
 echo "  close 8080, 53 and 123 to everything but your agents"
 echo "  8801 (pairing) answers only a waiting one-time code; close it too when no agent is pairing"
 openssl x509 -in "$ROOT/mitm/ca/ca-cert.pem" -noout -fingerprint -sha256

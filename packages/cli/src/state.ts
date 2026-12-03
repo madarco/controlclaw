@@ -119,6 +119,11 @@ export interface FirewallRecord {
   wireguard?: string;
   /** `--host`: install.sh, kept for `uninstall`. */
   installer?: string;
+  /**
+   * A firewall install.sh installed by hand, before this CLI ran: `install` uses it as it is, with
+   * its own options (WireGuard, --listen), and `uninstall` leaves it to its install.sh.
+   */
+  script?: boolean;
   steps: Step[];
 }
 
@@ -300,4 +305,30 @@ export async function undoAll(sys: Sys, record: { steps: Step[] }, log: (line: s
     sys.removeEmptyDir(stateDir(sys));
   }
   return left.length;
+}
+
+/** What install.sh leaves (standalone/install/install.sh): its marker and the firewall agent's unit. */
+const SCRIPT_MARKER = "/opt/controlclaw/standalone/.installed";
+const SCRIPT_UNIT = "/etc/systemd/system/controlclaw-mitm-agent.service";
+
+/** install.sh's link to the firewall agent of the release it runs, root's, moved at the end of a run. */
+const SCRIPT_LINK = "/usr/local/bin/mitm-agent";
+
+/**
+ * A firewall install.sh installed on this machine, or null when install.sh installed none here.
+ * `release`: the one it runs, from install.sh's root-owned link `/usr/local/bin/mitm-agent` (moved
+ * only once a run got that far), else its one folder in `/opt/controlclaw/rust`; null when neither
+ * says. `folders`: how many releases are there (more than one after a run that stopped halfway).
+ */
+export async function scriptFirewall(sys: Sys): Promise<{ release: string | null; folders: number } | null> {
+  if (!sys.exists(SCRIPT_MARKER) || !sys.exists(SCRIPT_UNIT)) return null;
+  const r = await sys.run(["ls", "-1", "/opt/controlclaw/rust"]);
+  // install.sh keeps only the release it runs; `<release>.new` is one an interrupted run was staging.
+  const releases = r.code === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter((l) => /^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/.test(l) && !l.endsWith(".new")) : [];
+  // The link as install.sh wrote it (`ln -sfn /opt/controlclaw/rust/<release>/mitm-agent`), one
+  // level: not resolved further, so a folder on the way that is itself a link changes nothing.
+  const link = (await sys.run(["readlink", "--", SCRIPT_LINK])).stdout.trim();
+  const linked = /^\/opt\/controlclaw\/rust\/([^/]+)\/mitm-agent$/.exec(link)?.[1];
+  const release = linked && releases.includes(linked) ? linked : releases.length === 1 ? releases[0]! : null;
+  return { release, folders: releases.length };
 }

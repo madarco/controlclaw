@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, updateFromRequest } from "./adopt.js";
+import { AGENT_VERSION_MARK, adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, updateFromRequest } from "./adopt.js";
 import { brainConnect, brainDisconnect, brainInstall, brainStatus } from "./brain.js";
 import { parseArgs } from "node:util";
 import { connect, disconnect, doctor, type Io, readCode, realNet, status } from "./commands.js";
@@ -10,6 +10,7 @@ import { openclawInstall } from "./openclaw-install.js";
 import { connectHere, type HereNet, installFirewall, uninstall, upAll, upHere } from "./up.js";
 import { starPrompt } from "./star.js";
 import { realSys, type Sys } from "./sys.js";
+import { loadRecord, sudoUserRecord } from "./state.js";
 
 declare const __CC_CLI_VERSION__: string;
 const VERSION = typeof __CC_CLI_VERSION__ === "string" ? __CC_CLI_VERSION__ : "0.0.0-dev";
@@ -45,13 +46,15 @@ export const USAGE = `controlclaw ${VERSION}
       The same without pairing: the firewall's CA and key by hand.
 
   controlclaw install --console <url> [--code - | --code-file <file>] [--docker | --host] [--listen <private ip>]
-      The firewall on this machine (or the one here), joined to a ControlClaw console: the console's
-      code, asked for (--code - reads stdin). Prints the firewall's key: check the console shows the
-      same, then press This is my machine there.
+      The firewall on this machine (or the one here, one install.sh installed included: used as it
+      is, with its own options), joined to a ControlClaw console: the console's code, asked for
+      (--code - reads stdin). Prints the firewall's key: check the console shows the same, then press
+      This is my machine there. Run it with sudo, for the update unit.
 
   controlclaw connect --firewall <url> --console <url> [--mode ...] ...
       As connect, for an agent the console added (Add an agent you run): the code is the one the
-      console shows. The vm-agent also reports to the console.
+      console shows. The vm-agent also reports to the console. On a machine connected already,
+      without --firewall: only the console's part and the update unit again, with no pairing.
 
   controlclaw up --all --console <url> [--code - | --code-file <file>]
       up --all, with the firewall joined to the console and OpenClaw reporting to it.
@@ -190,7 +193,13 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
       io.err("--console goes with up --all.");
       return 2;
     }
-    if (command === "connect" && !s("firewall")) {
+    // Without --firewall only on a machine connected already: the console's part again (below).
+    if (command === "connect" && !s("firewall") && !loadRecord(sys)) {
+      const theirs = await sudoUserRecord(sys);
+      if (theirs) {
+        io.err(`This machine was connected by ${theirs.user.name} without sudo: the update unit needs a connect made with sudo. As ${theirs.user.name}, run controlclaw disconnect; then connect again with sudo and the command the console shows.`);
+        return 1;
+      }
       io.err("connect --console needs --firewall <url>: the firewall's pairing address.");
       return 2;
     }
@@ -220,7 +229,7 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     case "doctor":
       return doctor(sys, io, { json: b("json"), user: s("user"), vmAgent: s("vm-agent") });
     case "install": {
-      const installed = await installFirewall(sys, io, { host: b("host"), listen: s("listen"), firewallImage: s("firewall-image"), name: s("name"), ...(s("wireguard") ? { wireguard: s("wireguard") } : {}), ...(joining ? { noOpen: true } : {}) }, net);
+      const installed = await installFirewall(sys, io, { host: b("host"), docker: b("docker"), listen: s("listen"), firewallImage: s("firewall-image"), name: s("name"), ...(s("wireguard") ? { wireguard: s("wireguard") } : {}), ...(joining ? { noOpen: true } : {}) }, net);
       if (installed !== 0 || !joining) return installed;
       const fingerprint = await adoptFirewall(sys, io, joining.origin, joining.code);
       if (!fingerprint) return 1;
@@ -231,6 +240,25 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     case "openclaw install":
       return openclawInstall(sys, io, { host: b("host"), firewall: s("firewall"), openclawImage: s("openclaw-image"), dir: s("dir"), name: s("name"), vmAgent: s("vm-agent"), user: s("user") }, net);
     case "connect":
+      // Connected already: no pairing again, only the console's part (its address in the vm-agent's
+      // config and the update unit, written again by this CLI: how a machine adopted with an older
+      // one gets the current unit).
+      if (!s("firewall") && joining && loadRecord(sys)) {
+        const stray = ["ca", "code", "code-file", "proxy", "dns", "mode", "vm-agent", "user", "name"].filter((k) => s(k) !== undefined || b(k));
+        if (stray.length) {
+          io.err(`Connected already: connect --console here sets up only the console's part, with no pairing, and takes no ${stray.map((k) => `--${k}`).join(", ")}. To pair again, run controlclaw disconnect first.`);
+          return 2;
+        }
+        if (sys.euid !== 0) {
+          io.err("This needs root (sudo): the update unit is root's.");
+          return 1;
+        }
+        io.out("Connected already: setting up the console's part again, with no pairing.");
+        const ok = await adoptAgent(sys, io, joining.origin, { keepVersion: true });
+        // Never guessed: a vm-agent this run did not install may be any release.
+        if (ok && !sys.exists(AGENT_VERSION_MARK)) io.out("  The vm-agent's release is not recorded here (it was connected without --console, or given by hand), so the console's updates of it stay refused. To record it: sudo controlclaw disconnect, then connect again with the command the console shows.");
+        return ok ? 0 : 1;
+      }
       if (!s("firewall")) {
         if (s("ca") || s("code") || s("code-file") || s("proxy") || s("dns")) {
           io.err("--ca, --code, --proxy and --dns go with --firewall <url>. Without it, connect pairs with the firewall on this machine by itself.");

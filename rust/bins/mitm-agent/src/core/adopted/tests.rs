@@ -271,14 +271,28 @@ async fn an_update_is_asked_of_the_host_and_its_answer_reported_once() {
         r#"{"version":"1.53.0","ok":true,"message":"by hand"}"#,
     )
     .expect("result");
-    assert!(fw.a.drain_reports()[0].data.is_none());
+    assert!(
+        fw.a.drain_reports()[0]
+            .data
+            .as_ref()
+            .expect("data")
+            .get("changeId")
+            .is_none()
+    );
     assert!(fw.a.request_host_update("1.54.0", Some("chg_2")).ok);
     std::fs::write(
         fw.state.join(UPDATE_RESULT),
         r#"{"version":"1.55.0","ok":true,"message":"other"}"#,
     )
     .expect("result");
-    assert!(fw.a.drain_reports()[0].data.is_none());
+    assert!(
+        fw.a.drain_reports()[0]
+            .data
+            .as_ref()
+            .expect("data")
+            .get("changeId")
+            .is_none()
+    );
     // ... and leaves the change for its own release's answer.
     std::fs::write(
         fw.state.join(UPDATE_RESULT),
@@ -738,7 +752,14 @@ async fn a_change_record_older_than_a_day_names_no_change() {
         r#"{"version":"1.60.0","ok":true,"message":"by hand, days later"}"#,
     )
     .expect("result");
-    assert!(fw.a.drain_reports()[0].data.is_none());
+    assert!(
+        fw.a.drain_reports()[0]
+            .data
+            .as_ref()
+            .expect("data")
+            .get("changeId")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -761,4 +782,30 @@ async fn two_releases_in_flight_each_answer_names_its_own_change() {
         );
     }
     assert!(!fw.state.join(UPDATE_CHANGE).exists(), "nothing left to answer");
+}
+
+#[test]
+fn the_release_on_the_beat_is_the_builds_stamp_when_it_is_a_release() {
+    use super::release_version;
+    assert_eq!(release_version(Some("0.15.1"), "0.1.0"), "0.15.1");
+    // A dev build (`0.0.0-dev.<commit>`), none, or junk: MITM_AGENT_VERSION's.
+    assert_eq!(release_version(Some("0.0.0-dev.abc123"), "0.1.0"), "0.1.0");
+    assert_eq!(release_version(None, "0.1.0"), "0.1.0");
+    assert_eq!(release_version(Some("1..2"), "0.1.0"), "0.1.0");
+}
+
+#[test]
+fn the_hosts_update_outcome_for_the_console() {
+    use super::update_outcome;
+    assert_eq!(update_outcome(true, Some("current"), "Already on 0.15.1."), "current");
+    assert_eq!(
+        update_outcome(true, Some("installed"), "The firewall runs 0.15.1 (install.sh)."),
+        "installed"
+    );
+    // An update unit from before `outcome` (controlclaw 0.15.0).
+    assert_eq!(update_outcome(true, None, "Already on 0.15.0."), "current");
+    assert_eq!(update_outcome(true, None, "The firewall runs 0.15.0."), "installed");
+    // Failed is failed, whatever it says; an unknown word is not taken.
+    assert_eq!(update_outcome(false, Some("current"), "x"), "failed");
+    assert_eq!(update_outcome(true, Some("weird"), "x"), "installed");
 }

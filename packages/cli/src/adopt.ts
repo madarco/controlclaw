@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { composeIn, releaseImage } from "./fwcontainer.js";
 import { cliVersion, installBaseUrlArgs, releaseAsset, releaseFile, releaseVmAgent } from "./release.js";
-import { firewallRecordPath, loadFirewall } from "./state.js";
+import { type FirewallRecord, firewallRecordPath, loadFirewall, scriptFirewall } from "./state.js";
 import type { Sys } from "./sys.js";
 
 /**
@@ -88,9 +88,13 @@ export async function joinedAlready(sys: Sys, origin: string): Promise<boolean> 
  * with the reason said.
  */
 export async function adoptFirewall(sys: Sys, io: Say, origin: string, code: string): Promise<string | null> {
-  const record = loadFirewall(sys);
+  const record = await firewallHere(sys);
   if (!record) {
     io.err("No firewall installed here to adopt.");
+    return null;
+  }
+  if (record.releaseUnclear) {
+    io.err(RELEASE_UNCLEAR);
     return null;
   }
   // Joined this console already (an earlier run that stopped after it): not again, the rest goes on.
@@ -115,7 +119,9 @@ export async function adoptFirewall(sys: Sys, io: Say, origin: string, code: str
       io.err((r.stderr || r.stdout).trim().split("\n").pop() ?? `mitm-agent adopt: exit ${r.code}`);
       return null;
     }
-    for (const l of r.stdout.trim().split("\n")) if (l.trim()) io.out(`  ${l}`);
+    // Its key and "check it, then press This is my machine" lines are said once, by the caller, and
+    // its "Restart the firewall" is for a person running it by hand: this restarts it below.
+    for (const l of r.stdout.trim().split("\n")) if (l.trim() && !/^(Restart the firewall|This firewall's key:|Check that the console shows)/.test(l.trim())) io.out(`  ${l}`);
     fingerprint = /key: ([0-9a-f ]{39})/.exec(r.stdout)?.[1] ?? null;
   }
   const restarted = await sys.run(restartArgv(record.kind, record), { timeoutMs: 300_000 });
@@ -123,6 +129,7 @@ export async function adoptFirewall(sys: Sys, io: Say, origin: string, code: str
     io.err(`The firewall did not restart with the console's settings: ${(restarted.stderr || restarted.stdout).trim()}`);
     return null;
   }
+  io.out("  Restarted the firewall with the console's settings.");
   if (sys.euid === 0) {
     const state = await firewallStateDir(sys, record.kind);
     if (state) await installUpdater(sys, io, record.kind === "docker" ? "firewall-docker" : "firewall-host", state);
@@ -131,6 +138,33 @@ export async function adoptFirewall(sys: Sys, io: Say, origin: string, code: str
   }
   return fingerprint;
 }
+
+/**
+ * The firewall record as the machine is now. One install.sh installed by hand (`script`) has its
+ * release read from the machine, never the record: its owner may have run install.sh again to another
+ * release (which removes the old one's folder); null when that is not clear (`releaseUnclear`).
+ * Removed since with its own install.sh, it is null. `forget` (install and uninstall, as root): the
+ * record and the update unit this CLI added go too, and `say` tells.
+ */
+export async function firewallHere(sys: Sys, o: { forget?: boolean; say?: (l: string) => void } = {}): Promise<(FirewallRecord & { releaseUnclear?: boolean }) | null> {
+  const record = loadFirewall(sys);
+  if (!record?.script) return record;
+  const here = await scriptFirewall(sys);
+  if (!here) {
+    if (o.forget && sys.euid === 0) {
+      await removeUpdater(sys, "firewall-host");
+      sys.remove(firewallRecordPath(sys));
+      o.say?.("The firewall install.sh installed here is gone: forgot it, with the update unit controlclaw added for it.");
+    }
+    return null;
+  }
+  // A run that stopped halfway (two folders) is not installed over or adopted: the update path
+  // (`installedHostRelease`) is the one that finishes it.
+  return here.release && here.folders === 1 ? { ...record, image: here.release } : { ...record, releaseUnclear: true };
+}
+
+/** Why an install.sh firewall's release cannot be used. */
+export const RELEASE_UNCLEAR = "install.sh's last run here did not finish, or its release is not clear (/opt/controlclaw/rust holds more than one release, or none): run its install.sh again (or the console's Update), then this.";
 
 /** A file of the firewall's `KEYS_DIR`, read as its user (in its container, or install.sh's folder). */
 async function readKeysFile(sys: Sys, record: { kind: "docker" | "host"; project?: string; dir?: string }, name: string): Promise<string | null> {
@@ -177,7 +211,7 @@ export const AGENT_UPDATE_DIR = "/var/lib/controlclaw/agent-update";
 /** The vm-agent release connect installed, root's: an update never goes back from it. */
 export const AGENT_VERSION_MARK = "/etc/controlclaw/vm-agent.version";
 
-export async function adoptAgent(sys: Sys, io: Say, origin: string, o: { vmAgentByHand?: boolean } = {}): Promise<boolean> {
+export async function adoptAgent(sys: Sys, io: Say, origin: string, o: { vmAgentByHand?: boolean; keepVersion?: boolean } = {}): Promise<boolean> {
   const path = agentConfigPath(sys);
   const text = path ? sys.read(path) : null;
   if (!path || text === null) {
@@ -197,7 +231,9 @@ export async function adoptAgent(sys: Sys, io: Say, origin: string, o: { vmAgent
   const spool = sys.euid === 0 && state ? await agentUpdateSpool(sys, io, state) : null;
   if (spool) file.update_dir = spool;
   sys.write(path, `${JSON.stringify(file, null, 2)}\n`, { mode: sys.stat(path)?.mode ?? 0o644 });
-  if (sys.euid === 0) {
+  // `keepVersion`: the console's part again on a machine connected before, whose vm-agent this run
+  // did not install: what it runs stays as recorded.
+  if (sys.euid === 0 && !o.keepVersion) {
     // What was installed: this CLI's release, unless a vm-agent was given by hand (then not known,
     // and the console's updates are refused until connect runs again with the release's).
     if (o.vmAgentByHand) sys.unlinkFile(AGENT_VERSION_MARK);
@@ -290,6 +326,23 @@ export async function installUpdater(sys: Sys, io: Say, kind: UpdateKind, state:
 }
 
 /**
+ * The update unit `installUpdater` added, gone (with the copy of the CLI it ran, when no other unit
+ * runs it), and its `updater.json`: the firewall takes that file alone as "there is an update unit",
+ * and with it left behind it would take an update nothing then runs.
+ */
+export async function removeUpdater(sys: Sys, kind: UpdateKind): Promise<void> {
+  const state = kind === "agent" ? AGENT_UPDATE_DIR : await firewallStateDir(sys, kind === "firewall-docker" ? "docker" : "host");
+  if (state) sys.unlinkFile(join(state, "updater.json"));
+  const name = `controlclaw-update-${kind}`;
+  if (!sys.exists(`/etc/systemd/system/${name}.path`)) return;
+  await sys.run(["systemctl", "disable", "--now", `${name}.path`]);
+  sys.unlinkFile(`/etc/systemd/system/${name}.path`);
+  sys.unlinkFile(`/etc/systemd/system/${name}.service`);
+  if (!KINDS.some((k) => sys.exists(`/etc/systemd/system/controlclaw-update-${k}.path`))) sys.unlinkFile(UPDATER_CLI);
+  await sys.run(["systemctl", "daemon-reload"]);
+}
+
+/**
  * The release a request names. There is no list of releases to find the newest in, and this CLI's
  * own copy may be older than the console's, so a request with none (or `latest`) is refused: the
  * console always names one.
@@ -307,6 +360,13 @@ export function compareVersions(a: string, b: string): number | null {
   return 0;
 }
 
+/** A message as one line of printable text, cut at `max` characters. */
+export function oneLine(s: string, max: number): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
 /** Thrown when the release asked for is the one installed: answered as done, nothing changed. */
 class AlreadyThere extends Error {}
 
@@ -318,7 +378,7 @@ function forward(installed: string | null, version: string): void {
 }
 
 /** `controlclaw update --from-request <state> --kind <kind>`: one update, its answer written. */
-export async function updateFromRequest(sys: Sys, io: Say, state: string, kind: string, asset: typeof releaseAsset = releaseAsset): Promise<number> {
+export async function updateFromRequest(sys: Sys, io: Say, state: string, kind: string, asset: typeof releaseAsset = releaseAsset, unit: { self?: string; file?: typeof releaseFile; current?: string } = {}): Promise<number> {
   if (!KINDS.includes(kind as UpdateKind)) {
     io.err(`--kind: ${KINDS.join(", ")}`);
     return 2;
@@ -339,22 +399,84 @@ export async function updateFromRequest(sys: Sys, io: Say, state: string, kind: 
     /* not JSON: no version */
   }
   const version = requestedVersion(request.version);
-  const answer = (ok: boolean, message: string) => {
-    sys.writeNoFollow(join(state, "update-result.json"), `${JSON.stringify({ version: version ?? "invalid", ok, message, at: Math.floor(Date.now() / 1000) })}\n`);
+  // `outcome`: what happened, for the console to show (docs/standalone/control-plane-contract.md):
+  // `installed`, `current` (already on that release: nothing installed) or `failed` (`message` says why).
+  const answer = (ok: boolean, message: string, outcome: "installed" | "current" | "failed" = ok ? "installed" : "failed") => {
+    sys.writeNoFollow(join(state, "update-result.json"), `${JSON.stringify({ version: version ?? "invalid", ok, outcome, message, at: Math.floor(Date.now() / 1000) })}\n`);
     sys.unlinkFile(join(state, "update-request.json"));
     (ok ? io.out : io.err)(message);
     return ok ? 0 : 1;
   };
   if (!version) return answer(false, "The request names no release version as major.minor.patch (latest is not taken: update from the console, which names the release).");
+  let done: number;
   try {
-    if (kind === "firewall-docker") return answer(true, await updateFirewallDocker(sys, version, asset));
-    if (kind === "firewall-host") return answer(true, await updateFirewallHost(sys, version));
-    return answer(true, await updateAgent(sys, version));
+    const said = kind === "firewall-docker" ? await updateFirewallDocker(sys, version, asset) : kind === "firewall-host" ? await updateFirewallHost(sys, version) : await updateAgent(sys, version);
+    done = answer(true, said);
   } catch (e) {
-    if (e instanceof AlreadyThere) return answer(true, e.message);
-    // The details stay in this unit's journal; the console gets a sentence.
+    if (!(e instanceof AlreadyThere)) return failed(e);
+    done = answer(true, e.message, "current");
+  }
+  // On that release now: this unit runs its CLI from here on, so it answers as that release does.
+  await refreshUpdaterCli(sys, io, version, unit);
+  return done;
+
+  function failed(e: unknown): number {
+    // The reason reaches the console (one line, at most 300 characters); the rest stays in this
+    // unit's journal.
     io.err(`update to ${version}: ${(e as Error).message}`);
-    return answer(false, `The update to ${version} failed. Its log on the machine says why: journalctl -u controlclaw-update-${kind}.`);
+    return answer(false, `The update to ${version} failed: ${oneLine((e as Error).message, 300).replace(/\.$/, "")} (journalctl -u controlclaw-update-${kind} has the details).`);
+  }
+}
+
+/**
+ * The CLI the update unit runs (`UPDATER_CLI`), replaced by the one of the release just installed:
+ * `controlclaw-<version>.tgz`, checked like every asset against the release's signed SHA256SUMS.
+ * Only when this run is the unit's own copy, and only forward. The new copy is written next to the
+ * old one, synced, run once (it must say it is that release), then renamed over it: on any failure
+ * the old copy stays as it was, and the failure is said. The update itself is done either way.
+ * A unit from 0.15.0 has no such step: a machine adopted with 0.15.0 gets it by running
+ * `install --console` (or `connect --console`) once with a newer CLI.
+ */
+export async function refreshUpdaterCli(sys: Sys, io: Say, version: string, o: { self?: string; file?: typeof releaseFile; current?: string; node?: string } = {}): Promise<boolean> {
+  const self = o.self ?? process.argv[1];
+  if (!self || sys.realpath(self) !== UPDATER_CLI) return false;
+  const current = o.current ?? cliVersion();
+  if ((compareVersions(version, current) ?? 0) <= 0) return false;
+  try {
+    const tgz = await (o.file ?? releaseFile)(`controlclaw-${version}.tgz`, { version });
+    if (!tgz) return false;
+    const dir = join(tgz, "..");
+    // Next to the copy (one filesystem, so the rename is atomic), root's, the old copy untouched
+    // until the new one is on disk and answers as the release.
+    // `.mjs`: Node loads it as a module whatever its version (the bundle is one, with top-level await).
+    const next = UPDATER_CLI.replace(/\.mjs$/, ".new.mjs");
+    try {
+      const x = await sys.run(["tar", "xzf", tgz, "-C", dir, "package/dist/index.js"]);
+      if (x.code !== 0) throw new Error(`could not unpack it: ${x.stderr.trim()}`);
+      const step = async (argv: string[], what: string) => {
+        const r = await sys.run(argv);
+        if (r.code !== 0) throw new Error(`${what}: ${(r.stderr || r.stdout).trim()}`);
+        return r;
+      };
+      await step(["install", "-m", "0755", join(dir, "package", "dist", "index.js"), next], "could not write it");
+      await step(["sync", "--", next], "could not sync it");
+      const said = (await step([o.node ?? process.execPath, next, "--version"], "it does not run")).stdout.trim();
+      if (said !== version) throw new Error(`it says it is ${said || "nothing"}, not ${version}`);
+      await step(["mv", "-f", "--", next, UPDATER_CLI], "could not put it in place");
+      // In place now: a folder that cannot be synced is said, not a failure.
+      const synced = await sys.run(["sync", "--", join(UPDATER_CLI, "..")]);
+      if (synced.code !== 0) io.err(`The update unit's new copy is in place, but its folder could not be synced (${synced.stderr.trim()}).`);
+    } catch (e) {
+      sys.unlinkFile(next);
+      throw e;
+    } finally {
+      sys.remove(dir);
+    }
+    io.out(`The update unit runs controlclaw ${version} from now on.`);
+    return true;
+  } catch (e) {
+    io.err(`The update unit keeps controlclaw ${current} (${(e as Error).message}).`);
+    return false;
   }
 }
 
@@ -398,7 +520,14 @@ export function imageIdSigned(ids: string, id: string, arch: string): boolean {
 }
 
 async function updateFirewallHost(sys: Sys, version: string): Promise<string> {
-  forward(loadFirewall(sys)?.image ?? null, version);
+  const installed = await installedHostRelease(sys);
+  try {
+    forward(installed.release, version);
+  } catch (e) {
+    // A run that stopped halfway left two folders: the same release is installed again to finish
+    // it, never answered as done. Lower is still refused.
+    if (!(e instanceof AlreadyThere && installed.halfway)) throw e;
+  }
   const asset = `controlclaw-install-${version}.tar.gz`;
   const tarball = await releaseFile(asset, { version });
   if (!tarball) throw new Error("This build of controlclaw has no release to update from.");
@@ -415,6 +544,22 @@ async function updateFirewallHost(sys: Sys, version: string): Promise<string> {
   const record = loadFirewall(sys);
   if (record) sys.write(firewallRecordPath(sys), `${JSON.stringify({ ...record, image: version }, null, 2)}\n`, { mode: sys.stat(firewallRecordPath(sys))?.mode ?? 0o644 });
   return `The firewall runs ${version} (install.sh).`;
+}
+
+/**
+ * The release the host's firewall runs. One install.sh installed by hand (`script`) is read from its
+ * folder each time: its owner may have run install.sh again to another release since the record was
+ * written. Not clear (two folders): refused, so an update never goes back by mistake.
+ */
+async function installedHostRelease(sys: Sys): Promise<{ release: string; halfway: boolean }> {
+  const record = loadFirewall(sys);
+  if (!record) throw new Error("No firewall installed here (controlclaw has no record of one).");
+  const here = record.script ? await scriptFirewall(sys) : null;
+  const release = record.script ? here?.release : record.image;
+  if (!release) throw new Error("Which release install.sh runs here is not clear (/usr/local/bin/mitm-agent names none of the folders in /opt/controlclaw/rust, and there is not exactly one): run its install.sh again, then update.");
+  // Not a release (install.sh --from, `local-<hash>`): nothing to compare with, so refused, as for an agent.
+  if (!requestedVersion(release)) throw new Error(`The firewall runs ${release}, not a release: update it by hand with install.sh.`);
+  return { release, halfway: (here?.folders ?? 1) > 1 };
 }
 
 /** The vm-agent of a release, put where connect installed it, and restarted. */
