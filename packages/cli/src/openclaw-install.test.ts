@@ -36,7 +36,8 @@ test("openclaw install --docker: OpenClaw's compose project, set up and started,
   assert.ok(ran.findIndex((l) => l.includes(`${c} run --rm --no-deps -T --entrypoint node openclaw-gateway dist/index.js onboard`)) >= 0);
   assert.ok(ran.includes(`${c} up -d openclaw-gateway`));
   assert.equal(sys.stat("/opt/openclaw/.env")?.mode, 0o600);
-  assert.match(o.lines.join("\n"), /Control UI: http:\/\/127.0.0.1:18789\/#token=[0-9a-f]{48}/);
+  assert.match(o.lines.join("\n"), /Control UI: http:\/\/127.0.0.1:18789\/ \(its token: (sudo )?grep OPENCLAW_GATEWAY_TOKEN \/opt\/openclaw\/.env\)/);
+  assert.ok(!/#token=|[0-9a-f]{48}/.test(o.lines.join("\n")), "the token itself is never printed");
   assert.match(o.lines.join("\n"), /Next, connect it to a firewall/, "no firewall here, none given");
 });
 

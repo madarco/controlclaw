@@ -333,3 +333,14 @@ fn the_consoles_key_is_one_ed25519_pem_block() {
         "not a key"
     );
 }
+
+#[test]
+fn the_machine_name_is_the_hosts_when_the_cli_passes_it() {
+    let s = |v: &str| Some(v.to_string());
+    // In a container /etc/hostname is its id: the host's name, passed in, wins (F7).
+    assert_eq!(hostname_from(s("ul-dock"), s("d59d3ecc7a25\n"), None), "ul-dock");
+    // A name that is not a plain host name is not taken.
+    assert_eq!(hostname_from(s("a b;c"), s("d59d3ecc7a25\n"), None), "d59d3ecc7a25");
+    assert_eq!(hostname_from(s(""), None, s("env-host")), "env-host");
+    assert_eq!(hostname_from(None, None, None), "firewall");
+}

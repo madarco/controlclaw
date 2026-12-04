@@ -287,7 +287,8 @@ test("up --all: install, openclaw install, connect in docker mode, then the pane
   assert.ok(at(`${FW} up -d firewall`) >= 0);
   assert.ok(at("-f /opt/openclaw/compose.yaml up -d openclaw-gateway") > at(`${FW} up -d firewall`));
   assert.ok(at("pair-code --name openclaw") > at("up -d openclaw-gateway"));
-  assert.match(text, /Control UI: http:\/\/127.0.0.1:18789\/#token=[0-9a-f]{48}/);
+  assert.match(text, /Control UI: http:\/\/127.0.0.1:18789\/ \(its token: (sudo )?grep OPENCLAW_GATEWAY_TOKEN \/opt\/openclaw\/.env\)/);
+  assert.ok(!/#token=|[0-9a-f]{48}/.test(text), "the token itself is never printed");
   assert.match(text, /Connected in docker mode/);
   assert.equal(text.match(/Firewall panel:/g)?.length, 1, "the panel once, at the end");
   assert.ok(text.indexOf("Connected in docker mode") < text.indexOf("Firewall panel:"));
@@ -313,6 +314,75 @@ test("up --all: install, openclaw install, connect in docker mode, then the pane
   assert.equal(await uninstall(sys, u, {}, fw.net.post), 0, u.lines.join("\n"));
   // OpenClaw's own folder stays, as openclaw install leaves it.
   assert.deepEqual([...sys.files.keys()].filter((k) => !k.startsWith("/opt/openclaw")).sort(), [...before.keys()].sort());
+});
+
+test("up --all next to a firewall that joined a console: a firewall step that fails goes on as 0.15.1 did, when the console was not asked for (review N1)", async () => {
+  const sys = bareDocker();
+  const fw = firewall(UP_GATEWAY_IP);
+  assert.equal(await run(["up", "--all", "--firewall-image", IMAGE, "--vm-agent", "/opt/vm-agent"], io(), sys, noTerminal, fw.net), 0);
+  assert.equal(await disconnect(sys, io(), {}, fw.net.post), 0);
+  // The firewall joined a console; restarting it with the console's settings fails.
+  sys.on("cat /opt/controlclaw/keys/adopted.json", { stdout: JSON.stringify({ console_url: "https://console.example/" }) });
+  sys.on(`${FW} restart firewall`, { code: 1, stderr: "Error response from daemon: container is restarting" });
+  const o = io();
+  assert.equal(await run(["up", "--all", "--vm-agent", "/opt/vm-agent"], o, sys, noTerminal, fw.net), 0, o.lines.join("\n"));
+  const text = o.lines.join("\n");
+  assert.match(text, /joined the console at https:\/\/console.example: this agent reports to it too/);
+  assert.match(text, /The firewall did not restart with the console's settings: Error response from daemon/, "the reason is said");
+  assert.match(text, /The firewall's step for the console did not finish \(above\)[\s\S]*sudo controlclaw install --console https:\/\/console.example, then sudo controlclaw connect --console https:\/\/console.example/);
+  assert.match(text, /Connected in docker mode/, "then OpenClaw is connected, as without --console");
+  assert.doesNotMatch(text, /Firewall panel:|No firewall panel answers|open the panel/, "a firewall that joined a console has no panel of its own");
+  assert.equal(loadRecord(sys)?.mode, "docker");
+  // Asked for with --console: the same failure stops it, as before.
+  assert.equal(await disconnect(sys, io(), {}, fw.net.post), 0);
+  const asked = io();
+  assert.equal(await run(["up", "--all", "--vm-agent", "/opt/vm-agent", "--console", "https://console.example"], asked, sys, noTerminal, fw.net), 1, asked.lines.join("\n"));
+  assert.doesNotMatch(asked.lines.join("\n"), /Connected in docker mode/);
+  assert.equal(loadRecord(sys), null);
+});
+
+test("up --all next to a firewall that joined a console: an update unit that cannot be written is no update unit, and a throw in the firewall step goes on when the console was not asked for (review 899, 1)", async () => {
+  const sys = bareDocker();
+  const fw = firewall(UP_GATEWAY_IP);
+  assert.equal(await run(["up", "--all", "--firewall-image", IMAGE, "--vm-agent", "/opt/vm-agent"], io(), sys, noTerminal, fw.net), 0);
+  assert.equal(await disconnect(sys, io(), {}, fw.net.post), 0);
+  sys.on("cat /opt/controlclaw/keys/adopted.json", { stdout: JSON.stringify({ console_url: "https://console.example/" }) });
+  // The firewall's updater.json cannot be written (the volume's state folder is elsewhere).
+  sys.on("docker volume inspect", { stdout: "/var/lib/docker/volumes/controlclaw-firewall_firewall/_data\n" });
+  const write = sys.writeNoFollow.bind(sys);
+  sys.writeNoFollow = (path: string, text: string, mode?: number) => {
+    if (path.startsWith("/var/lib/docker/volumes/")) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+    return write(path, text, mode);
+  };
+  const o = io();
+  assert.equal(await run(["up", "--all", "--vm-agent", "/opt/vm-agent"], o, sys, noTerminal, fw.net), 0, o.lines.join("\n"));
+  let text = o.lines.join("\n");
+  assert.match(text, /No update unit: ENOENT/, "said, as a failed copy is");
+  assert.match(text, /It joined this console on an earlier run/, "the firewall's step went through");
+  assert.match(text, /Connected in docker mode/);
+  assert.match(text, /The agent reports to https:\/\/console.example/, "and the agent's part ran");
+  assert.ok(!sys.files.has("/var/lib/docker/volumes/controlclaw-firewall_firewall/_data/state/updater.json"));
+  // Something else throws in the firewall's step (here its restart): it goes on as without --console.
+  sys.writeNoFollow = write;
+  assert.equal(await disconnect(sys, io(), {}, fw.net.post), 0);
+  const runs = sys.run.bind(sys);
+  sys.run = async (argv, opts) => {
+    if (argv.join(" ").endsWith("restart firewall")) throw "spawn docker EAGAIN";
+    return runs(argv, opts);
+  };
+  const t = io();
+  assert.equal(await run(["up", "--all", "--vm-agent", "/opt/vm-agent"], t, sys, noTerminal, fw.net), 0, t.lines.join("\n"));
+  text = t.lines.join("\n");
+  assert.match(text, /The firewall's step for the console failed: spawn docker EAGAIN/, "a value that is not an Error is said too");
+  assert.match(text, /The firewall's step for the console did not finish \(above\)/);
+  assert.match(text, /Connected in docker mode/);
+  assert.equal(loadRecord(sys)?.mode, "docker");
+  // Asked for with --console: the throw still stops it before OpenClaw is connected.
+  assert.equal(await disconnect(sys, io(), {}, fw.net.post), 0);
+  const asked = io();
+  await assert.rejects(run(["up", "--all", "--vm-agent", "/opt/vm-agent", "--console", "https://console.example"], asked, sys, noTerminal, fw.net));
+  assert.doesNotMatch(asked.lines.join("\n"), /Connected in docker mode/);
+  assert.equal(loadRecord(sys), null);
 });
 
 test("up --all without sudo: everything in the user's folders, the vm-agent a user service; a stop half way is picked up", async () => {

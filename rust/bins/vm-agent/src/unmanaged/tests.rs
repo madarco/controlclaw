@@ -161,6 +161,8 @@ async fn status_shows_the_install_to_the_firewalls_key_only() {
     );
     assert_eq!(body["install"]["version"], "2026.10.9");
     assert_eq!(body["firewall"], json!({"url": "https://fw.example", "paired": true}));
+    // The mark is /etc/controlclaw/vm-agent.version: a bool either way.
+    assert!(body["release_recorded"].is_boolean(), "{body}");
 }
 
 #[tokio::test]
@@ -696,4 +698,23 @@ fn a_settles_token_names_this_agent_and_verifies_with_its_own_key() {
     assert_eq!(claims.get("vmId").and_then(|v| v.as_str()), Some("agent_1"));
     let empty = tempfile::tempdir().expect("dir");
     assert!(super::agent_token(&cc_auth::keys::KeysDir::new(empty.path()), "agent_1").is_none());
+}
+
+#[test]
+fn the_release_is_recorded_only_as_a_release() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mark = dir.path().join("vm-agent.version");
+    assert!(!reports::release_recorded(&mark), "no file");
+    for (text, recorded) in [
+        ("0.15.2\n", true),
+        ("10.0.0", true),
+        ("", false),
+        ("0.15", false),
+        ("0.15.2-rc1", false),
+        ("latest", false),
+        ("1..2", false),
+    ] {
+        std::fs::write(&mark, text).expect("write");
+        assert_eq!(reports::release_recorded(&mark), recorded, "{text:?}");
+    }
 }

@@ -212,7 +212,8 @@ async fn the_consoles_agent_pairs_under_its_id_and_is_called_where_it_paired() {
     // Unpaired by the console, the id is not paired again with a console's code.
     assert!(!fw.a.pair_code(obj(json!({"vmId": "vm_adopted"}))).ok);
     assert!(fw.a.pair_code(obj(json!({"vmId": "vm_never_paired"}))).ok);
-    assert!(fw.a.beat().get("agents_paired").is_none());
+    // None paired any more: an empty list, which tells the console the old row is gone (F3).
+    assert_eq!(fw.a.beat().get("agents_paired"), Some(&json!([])));
     assert!(
         fw.agents.route_for("vm_adopted").is_none()
             || fw

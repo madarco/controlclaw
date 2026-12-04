@@ -65,6 +65,34 @@ export function installBaseUrlArgs(version: string): string[] {
  * come from, never the key.
  */
 export async function releaseAsset(asset: string, o: ReleaseOpts = {}): Promise<Buffer | null> {
+  const signed = await signedSums(o);
+  if (!signed) return null;
+  const want = signed.sums
+    .split("\n")
+    .find((l) => l.endsWith(`  ${asset}`))
+    ?.slice(0, 64);
+  if (!want) throw new Error(`The release's SHA256SUMS has no ${asset}.`);
+  const bin = await signed.get(asset);
+  if (createHash("sha256").update(bin).digest("hex") !== want) throw new Error(`${asset} does not match the release's SHA256SUMS.`);
+  return bin;
+}
+
+/**
+ * A release's SHA256SUMS, checked against the release key and its version: the sha256 of each asset,
+ * by name. Null when this build has no release to read from; throws when the download or the check fails.
+ */
+export async function releaseSums(o: ReleaseOpts = {}): Promise<Map<string, string> | null> {
+  const signed = await signedSums(o);
+  if (!signed) return null;
+  const out = new Map<string, string>();
+  for (const l of signed.sums.split("\n")) {
+    const m = /^([0-9a-f]{64}) {2}(\S+)$/.exec(l.trim());
+    if (m) out.set(m[2]!, m[1]!);
+  }
+  return out;
+}
+
+async function signedSums(o: ReleaseOpts): Promise<{ sums: string; get: (name: string) => Promise<Buffer> } | null> {
   const version = o.version ?? (typeof __CC_CLI_VERSION__ === "string" ? __CC_CLI_VERSION__ : "0.0.0-dev");
   const pubkey = o.pubkey ?? RELEASE_PUBKEY;
   const pattern = o.url ?? process.env.CONTROLCLAW_RELEASE_URL ?? RELEASE_URL;
@@ -90,15 +118,7 @@ export async function releaseAsset(asset: string, o: ReleaseOpts = {}): Promise<
   }
   // Signed for this version (standalone/release/release.sh), not an older release served under its name.
   if (comment !== `controlclaw ${version}`) throw new Error(`The release's signature is for another version (${comment}).`);
-  const want = sums
-    .toString()
-    .split("\n")
-    .find((l) => l.endsWith(`  ${asset}`))
-    ?.slice(0, 64);
-  if (!want) throw new Error(`The release's SHA256SUMS has no ${asset}.`);
-  const bin = await get(asset);
-  if (createHash("sha256").update(bin).digest("hex") !== want) throw new Error(`${asset} does not match the release's SHA256SUMS.`);
-  return bin;
+  return { sums: sums.toString(), get };
 }
 
 /** The release's file into a new temp folder: its path. Null in a dev build (no release). */

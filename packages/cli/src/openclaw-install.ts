@@ -98,6 +98,8 @@ async function installInDocker(sys: Sys, io: Io, o: OpenClawInstallOpts): Promis
   const problem = await dockerProblem(sys, "openclaw install");
   if (problem) {
     io.err(problem);
+    // The other way, named (F5): OpenClaw's own installer, no Docker needed.
+    io.err(`Without Docker: ${sys.euid === 0 ? "sudo " : ""}controlclaw openclaw install --host (OpenClaw's own installer, under a user of its own; it needs root).`);
     return 1;
   }
   const dir = defaultDir(sys, o);
@@ -131,7 +133,8 @@ async function installInDocker(sys: Sys, io: Io, o: OpenClawInstallOpts): Promis
     // A first start sets up its plugins: up to about four minutes.
     await waitFor(sys, "OpenClaw's gateway", 120, () => containerHealthy(sys, `${OPENCLAW_PROJECT}-${OPENCLAW_SERVICE}-1`));
     io.out(`OpenClaw runs in Docker (${image}), its files in ${dir}.`);
-    io.out(`  Control UI: http://127.0.0.1:${GATEWAY_PORT}/#token=${token}`);
+    // Not the token itself: what lands on a terminal lands in logs too. Read from its file when wanted.
+    io.out(`  Control UI: http://127.0.0.1:${GATEWAY_PORT}/ (its token: ${sys.euid === 0 ? "sudo " : ""}grep OPENCLAW_GATEWAY_TOKEN ${join(dir, ".env")})`);
     io.out(`  From another machine: ssh -L ${GATEWAY_PORT}:127.0.0.1:${GATEWAY_PORT} <this machine>`);
     return 0;
   } catch (e) {

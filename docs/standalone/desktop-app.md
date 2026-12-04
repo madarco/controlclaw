@@ -14,7 +14,8 @@ screens yet (see [Not tested](#not-tested-the-macos-app-itself)).
 ## What you need
 
 - The gateway's token:
-  - `up --all` prints it (`OpenClaw: http://127.0.0.1:18789/#token=…`);
+  - after `up --all`, `sudo grep OPENCLAW_GATEWAY_TOKEN /opt/openclaw/.env` shows it (`up --all` of 0.15.1
+    and earlier printed it: `Control UI: http://127.0.0.1:18789/#token=…`);
   - on a machine you connected, run `openclaw config get gateway.auth.token`.
 - A way to approve the node on the gateway. Use either:
   - the Control UI (Settings → Devices);

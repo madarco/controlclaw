@@ -20,6 +20,21 @@ pub const UPDATE_REQUEST: &str = "update-request.json";
 pub const UPDATE_RESULT: &str = "update-result.json";
 /// Written by the host's unit when it is installed.
 pub const UPDATER_MARKER: &str = "updater.json";
+/// Where `controlclaw connect --console` records the release of the vm-agent installed here (the
+/// CLI's `AGENT_VERSION_MARK`). Without it the update unit refuses: "release is not known".
+pub const RELEASE_MARK: &str = "/etc/controlclaw/vm-agent.version";
+
+/// Whether `mark` names a release (`major.minor.patch`), as the update unit reads it.
+pub fn release_recorded(mark: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(mark) else {
+        return false;
+    };
+    let parts: Vec<&str> = text.trim().split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 6 && p.bytes().all(|b| b.is_ascii_digit()))
+}
 
 /// Write the files the box token and the console's address are read from (`vm_id`,
 /// `config_api_url`), in the agent's state folder, when the agent was adopted.
@@ -133,7 +148,7 @@ pub fn request_update(state: &Path, body: &Value) -> (u16, Value) {
     if !state.join(UPDATER_MARKER).exists() {
         return (
             409,
-            json!({"ok": false, "error": "This machine has no update unit: run controlclaw connect again with --console, or update it by hand."}),
+            json!({"ok": false, "error": "This machine has no update unit: run sudo controlclaw connect --console <the console's address> on it (the agent's page shows the command), or update it by hand."}),
         );
     }
     let version = body.get("version").and_then(Value::as_str).unwrap_or("latest").trim();
@@ -181,7 +196,15 @@ mod tests {
     #[test]
     fn an_update_needs_the_unit_and_a_plain_version() {
         let dir = tempfile::tempdir().expect("dir");
-        assert_eq!(request_update(dir.path(), &json!({})).0, 409);
+        let (refused, why) = request_update(dir.path(), &json!({}));
+        assert_eq!(refused, 409);
+        // The command that sets the unit up, named (F1): connect again alone does not.
+        assert!(
+            why["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("controlclaw connect --console")),
+            "{why}"
+        );
         std::fs::write(dir.path().join(UPDATER_MARKER), "{}").expect("marker");
         assert_eq!(request_update(dir.path(), &json!({"version": "1; rm"})).0, 400);
         let (status, body) = request_update(dir.path(), &json!({}));

@@ -519,13 +519,19 @@ impl Adopted {
     }
 
     pub fn paired_agents(&self) -> Vec<PairedAgent> {
-        let Some(db) = self.db() else { return Vec::new() };
+        self.paired_agents_read().unwrap_or_default()
+    }
+
+    /// The agents paired here, or None when the store cannot be read: the beat then leaves
+    /// `agents_paired` out, and the console reads nothing into it (control-plane-contract.md).
+    pub fn paired_agents_read(&self) -> Option<Vec<PairedAgent>> {
+        let db = self.db()?;
         let c = db.lock();
         let Ok(mut q) = c.prepare(
             "SELECT vm_id, public_key, agent_addr, private_ip, mode, wg_public_key, COALESCE(paired_at, created_at), name
              FROM agents WHERE role IN ('openclaw', 'gbrain') AND public_key IS NOT NULL ORDER BY created_at, vm_id",
         ) else {
-            return Vec::new();
+            return None;
         };
         q.query_map([], |r| {
             let vm_id: String = r.get(0)?;
@@ -541,8 +547,10 @@ impl Adopted {
                 name: r.get(7)?,
             })
         })
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+        // One row that does not read (busy, damaged) fails the whole list: a list with a row
+        // missing would tell the console that agent is not paired any more.
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .ok()
     }
 
     /// The beat's `adopted`, `agents_paired` and `import`.
@@ -555,8 +563,9 @@ impl Adopted {
             updater: self.state_dir.join(UPDATER_MARKER).exists(),
         };
         m.insert("adopted".into(), serde_json::to_value(b).unwrap_or(Value::Null));
-        let paired = self.paired_agents();
-        if !paired.is_empty() {
+        // Every agent paired here, an empty list included: a row the list leaves out is not paired
+        // any more. Left out only when the store cannot be read, which says nothing.
+        if let Some(paired) = self.paired_agents_read() {
             m.insert(
                 "agents_paired".into(),
                 serde_json::to_value(paired).unwrap_or(Value::Null),

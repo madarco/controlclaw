@@ -995,13 +995,23 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
                 // A firewall on the organization's own machine (docs/plans/byoc.md): its host's update
                 // unit installs the signed release the console names and restarts it, after the firewall's code.
                 <>
-                  Your machine installs the current signed release of the firewall and restarts it. It takes{" "}
-                  <strong className="text-ink">a minute or two</strong>.
+                  {/* The release, named as the code's message names it (F9). */}
+                  Your machine installs{" "}
+                  {update?.available?.toVersion ? (
+                    <>
+                      release <strong className="text-ink">{update.available.toVersion}</strong> of the firewall, signed,
+                    </>
+                  ) : (
+                    "the current signed release of the firewall"
+                  )}{" "}
+                  and restarts it. It takes <strong className="text-ink">a minute or two</strong>.
                 </>,
                 <>
-                  {view.securedAgents > 0
-                    ? `Your ${view.securedAgents} ${view.securedAgents === 1 ? "agent has" : "agents have"} no internet access while it restarts, because everything they do goes through here.`
-                    : "Agents have no internet access while it restarts, because everything they do goes through here."}{" "}
+                  {view.securedAgents === 1
+                    ? "Your 1 agent has no internet access while it restarts, because everything it does goes through here."
+                    : view.securedAgents > 1
+                      ? `Your ${view.securedAgents} agents have no internet access while it restarts, because everything they do goes through here.`
+                      : "Agents have no internet access while it restarts, because everything they do goes through here."}{" "}
                   Your Internet access rules, channel tokens and certificate authority are kept.
                 </>,
                 <>
@@ -1015,9 +1025,11 @@ export function FirewallPanel({ initial, update: initialUpdate = null, ai = null
               is normal, not a failure.
             </>,
             <>
-              {view.securedAgents > 0
-                ? `Your ${view.securedAgents} secured ${view.securedAgents === 1 ? "agent has" : "agents have"} no internet access while it runs, because everything they do goes through here.`
-                : "Secured agents have no internet access while it runs, because everything they do goes through here."}{" "}
+              {view.securedAgents === 1
+                ? "Your 1 secured agent has no internet access while it runs, because everything it does goes through here."
+                : view.securedAgents > 1
+                  ? `Your ${view.securedAgents} secured agents have no internet access while it runs, because everything they do goes through here.`
+                  : "Secured agents have no internet access while it runs, because everything they do goes through here."}{" "}
               Your Internet access rules, channel tokens and certificate authority are kept.
             </>,
             <>

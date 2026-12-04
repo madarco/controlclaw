@@ -158,6 +158,12 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
                     "firewall": um.firewall(),
                     "adopted": um.file.console_origin().is_some(),
                     "update": reports::last_update(&um.update_dir),
+                    // Whether the host's update unit is set up (`controlclaw connect --console`):
+                    // without it the console's Update cannot reach this machine (byoc.md).
+                    "updater": um.update_dir.join(reports::UPDATER_MARKER).exists(),
+                    // Whether `connect --console` recorded the vm-agent's release: the unit refuses
+                    // an update without it, and the console's line for that goes once it is (N3).
+                    "release_recorded": reports::release_recorded(std::path::Path::new(reports::RELEASE_MARK)),
                 }),
             )
         }

@@ -455,12 +455,26 @@ pub fn write_files(keys: &Path, a: &Adoption, origin: &str, install: &str, stand
     Ok(())
 }
 
+/// The machine's name, as the console shows it. In a container `/etc/hostname` is the container's id,
+/// so `controlclaw install --console` passes the host's name in `CC_HOST_NAME` (F7): taken first when
+/// it is a plausible host name.
 fn hostname() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
+    hostname_from(
+        std::env::var("CC_HOST_NAME").ok(),
+        std::fs::read_to_string("/etc/hostname").ok(),
+        std::env::var("HOSTNAME").ok(),
+    )
+}
+
+fn hostname_from(given: Option<String>, file: Option<String>, env: Option<String>) -> String {
+    let plain = |h: &str| {
+        !h.is_empty() && h.len() <= 253 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    };
+    given
         .map(|h| h.trim().to_string())
-        .filter(|h| !h.is_empty())
-        .or_else(|| std::env::var("HOSTNAME").ok())
+        .filter(|h| plain(h))
+        .or_else(|| file.map(|h| h.trim().to_string()).filter(|h| !h.is_empty()))
+        .or(env)
         .unwrap_or_else(|| "firewall".into())
 }
 

@@ -22,12 +22,13 @@ sudo) and `connect` (docker mode). It pulls the firewall's image for the CLI's v
 (`--firewall-image` picks another). The first run takes a few minutes, while the images download and
 OpenClaw starts. If it stops half way, run it again: it checks what is there and goes on.
 
-It prints OpenClaw's address, then its checks (each line starts with ✓), then opens the firewall's
+It prints OpenClaw's address and where its token is (0.15.1 and earlier print the token itself, in
+the address: keep that terminal's output private), then its checks (each line starts with ✓), then opens the firewall's
 panel. On a machine with no desktop, it prints the panel's address instead:
 
 ```text
 OpenClaw runs in Docker (ghcr.io/openclaw/openclaw:2026.11.5), its files in /home/you/openclaw.
-  Control UI: http://127.0.0.1:18789/#token=…
+  Control UI: http://127.0.0.1:18789/ (its token: grep OPENCLAW_GATEWAY_TOKEN /home/you/openclaw/.env)
   From another machine: ssh -L 18789:127.0.0.1:18789 <this machine>
 …
 Connected in docker mode to the firewall on this machine.

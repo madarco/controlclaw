@@ -1,6 +1,6 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import { adoptAgent, adoptFirewall, firewallHere, RELEASE_UNCLEAR, removeUpdater } from "./adopt.js";
+import { adoptAgent, adoptFirewall, errorText, firewallHere, firewallPartLeft, joinedLine, RELEASE_UNCLEAR, removeUpdater } from "./adopt.js";
 import { AGENT_PORT, installAgent, keepAfterLogout } from "./agent.js";
 import { type ComposeInfo, docker, dockerNeeds, type FirewallNet, GATE_ADDR, gatewayProject, subnetTaken } from "./capture/docker.js";
 import { host } from "./capture/host.js";
@@ -198,7 +198,8 @@ export async function installFirewall(sys: Sys, io: Io, o: InstallOpts, net: Her
         return 1;
       }
     }
-    await openPanel(sys, io, net.open);
+    // A firewall that joined a console has no panel of its own: the console is its panel (F6).
+    if (!o.noOpen) await openPanel(sys, io, net.open);
     return 0;
   }
   const local = loadRecord(sys);
@@ -381,6 +382,8 @@ export interface ConnectHereOpts {
   vmAgent?: string;
   /** The capture alone: no vm-agent, so the panel cannot set OpenClaw's models or bots, or stop it. */
   captureOnly?: boolean;
+  /** No panel at the end: the firewall joined a console, which is its panel. */
+  noOpen?: boolean;
 }
 
 /** `connect` without `--firewall`: with the firewall `install` runs on this machine, paired with no code. */
@@ -400,7 +403,7 @@ async function connectHereWith(sys: Sys, io: Io, o: ConnectHereOpts, net: HereNe
     return 2;
   }
   const existing = loadRecord(sys);
-  if (existing?.up && existing.mode !== "local") return resume(sys, io, existing, net.open);
+  if (existing?.up && existing.mode !== "local") return resume(sys, io, existing, o.noOpen ? undefined : net.open);
   if (existing) {
     io.err(`Already connected (${existing.mode}). Run controlclaw disconnect first.`);
     return 1;
@@ -634,8 +637,12 @@ export interface UpAllOpts {
   /** OpenClaw's folder (`openclaw install --dir`). */
   dir?: string;
   vmAgent?: string;
-  /** `--console`: the firewall joins the console with its code, and OpenClaw reports to it. */
-  console?: { origin: string; code: string };
+  /**
+   * `--console`: the firewall joins the console with its code, and OpenClaw reports to it. `inferred`:
+   * not asked for, taken from the firewall's `adopted.json`; a failure in the firewall's step then does
+   * not stop the rest (review N1).
+   */
+  console?: { origin: string; code: string; inferred?: boolean };
   /** `--wireguard`: the firewall also takes agents on other machines over WireGuard (`install`). */
   wireguard?: string;
 }
@@ -680,15 +687,30 @@ async function upAllWith(sys: Sys, io: Io, o: UpAllOpts, net: HereNet, tmp: { di
     const installed = await installFirewall(sys, io, { firewallImage: o.firewallImage, ...(o.wireguard ? { wireguard: o.wireguard } : {}), noOpen: true }, net);
     if (installed !== 0) return installed;
   }
+  // The firewall joined a console: it has no panel of its own (the console is its panel), also when
+  // its step below fails.
+  const joinedFirewall = !!o.console;
   if (o.console) {
     // Before OpenClaw pairs: the agent is then one the adopted firewall reports to the console.
-    const fingerprint = await adoptFirewall(sys, io, o.console.origin, o.console.code);
-    if (!fingerprint) return 1;
-    io.out(`This firewall's key: ${fingerprint}. In the console, check it shows the same key, then press This is my machine.`);
+    let joined: Awaited<ReturnType<typeof adoptFirewall>>;
+    try {
+      joined = await adoptFirewall(sys, io, o.console.origin, o.console.code);
+    } catch (e) {
+      // Not asked for: anything it throws is a failed step like the rest (review 899, 1).
+      if (!o.console.inferred) throw e;
+      io.err(`The firewall's step for the console failed: ${errorText(e)}`);
+      joined = null;
+    }
+    if (joined) io.out(joinedLine(joined));
+    else if (o.console.inferred) {
+      // Not asked for: the rest goes on as without --console, as 0.15.1 did.
+      io.out(firewallPartLeft(o.console.origin));
+      o = { ...o, console: undefined };
+    } else return 1;
   }
   let connected: number;
   if (existing) {
-    connected = await connectHere(sys, io, { name: o.name, vmAgent: o.vmAgent }, net);
+    connected = await connectHere(sys, io, { name: o.name, vmAgent: o.vmAgent, noOpen: joinedFirewall }, net);
   } else {
     // Whether OpenClaw is here already (an earlier up --all that stopped before connect): the
     // vm-agent tells, downloaded once for the look and for connect.
@@ -706,15 +728,16 @@ async function upAllWith(sys: Sys, io: Io, o: UpAllOpts, net: HereNet, tmp: { di
       connected = await openclawInstall(sys, io, { openclawImage: o.openclawImage, dir: o.dir, name: o.name, vmAgent }, net);
     } else {
       io.out(`OpenClaw is on this machine already (${runsText(facts.openclaw.install.runs, facts.openclaw.user?.name ?? null)}): connecting it`);
-      connected = await connectHere(sys, io, { name: o.name, vmAgent }, net);
+      connected = await connectHere(sys, io, { name: o.name, vmAgent, noOpen: joinedFirewall }, net);
     }
   }
   if (connected === 0 && o.console) {
-    // A firewall that joined a console has no panel of its own: the console is its panel.
-    return (await adoptAgent(sys, io, o.console.origin, { vmAgentByHand: !!o.vmAgent })) ? 0 : 1;
+    // A firewall that joined a console has no panel of its own: the console is its panel. Connected
+    // before (`existing`): the vm-agent's release is kept, or learned (`learnVmAgentRelease`).
+    return (await adoptAgent(sys, io, o.console.origin, { vmAgentByHand: !!o.vmAgent, found: !!existing })) ? 0 : 1;
   }
   // connect again opens the panel itself, after its checks.
-  if (connected === 0 && !existing?.up) {
+  if (connected === 0 && !existing?.up && !joinedFirewall) {
     await openPanel(sys, io, net.open);
     io.out("Next: open the panel and set it up.");
   }

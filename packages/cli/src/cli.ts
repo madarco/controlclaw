@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { AGENT_VERSION_MARK, adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, updateFromRequest } from "./adopt.js";
+import { AGENT_VERSION_MARK, adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, joinedConsole, joinedLine, updateFromRequest } from "./adopt.js";
 import { brainConnect, brainDisconnect, brainInstall, brainStatus } from "./brain.js";
 import { parseArgs } from "node:util";
 import { connect, disconnect, doctor, type Io, readCode, realNet, status } from "./commands.js";
@@ -54,10 +54,15 @@ export const USAGE = `controlclaw ${VERSION}
   controlclaw connect --firewall <url> --console <url> [--mode ...] ...
       As connect, for an agent the console added (Add an agent you run): the code is the one the
       console shows. The vm-agent also reports to the console. On a machine connected already,
-      without --firewall: only the console's part and the update unit again, with no pairing.
+      without --firewall: only the console's part and the update unit again, with no pairing. A
+      vm-agent whose release was not recorded gets it recorded when it is one of the releases from
+      0.15.0 on (found by its checksum in their signed files); nothing is installed or replaced.
+      Next to a firewall that joined the console, without --firewall: paired with it by itself.
 
   controlclaw up --all --console <url> [--code - | --code-file <file>]
       up --all, with the firewall joined to the console and OpenClaw reporting to it.
+
+  Next to a firewall that joined a console, connect and up --all use that console with no --console.
 
   controlclaw update --from-request <state folder> --kind firewall-docker|firewall-host|agent
       Run by the update unit an adopted machine gets: one update, to a signed release.
@@ -178,7 +183,24 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     return 2;
   }
   // `--console`: the console's origin and its code, read before anything is installed.
-  let joining: { origin: string; code: string } | null = null;
+  let joining: { origin: string; code: string; inferred?: boolean } | null = null;
+  // An OpenClaw next to a firewall that joined a console reports to that console, also when the
+  // command left --console out (F1): without it the agent gets no update unit. Only on a machine not
+  // connected yet: on one connected already, these commands go on as before (they check, or resume),
+  // and connect --console is how the console's part is added there.
+  // As root only: the console's part (the vm-agent's config and the update unit) is root's, and
+  // without root these commands go on as they did in 0.15.1, with a line saying what to run instead.
+  // The address comes from the firewall's adopted.json: it must be a console origin (consoleOrigin), is
+  // printed, and decides only where the vm-agent reports. What root runs (the unit's command, the
+  // release URL and key) never comes from it.
+  const inferable = s("console") === undefined && !loadRecord(sys) && ((command === "connect" && !s("firewall")) || (command === "up" && (b("all") || b("local"))));
+  const here = inferable ? await joinedConsole(sys) : null;
+  if (here && sys.euid === 0) {
+    io.out(`The firewall on this machine joined the console at ${here}: this agent reports to it too (as with --console ${here}).`);
+    joining = { origin: here, code: "", inferred: true };
+  } else if (here) {
+    io.out(`The firewall on this machine joined the console at ${here}. Without sudo this agent does not report to it, and the console cannot update it: run this again with sudo for that.`);
+  }
   if (s("console") !== undefined) {
     if (!["install", "connect", "up"].includes(command ?? "")) {
       io.err("--console goes with install, connect or up --all.");
@@ -193,8 +215,9 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
       io.err("--console goes with up --all.");
       return 2;
     }
-    // Without --firewall only on a machine connected already: the console's part again (below).
-    if (command === "connect" && !s("firewall") && !loadRecord(sys)) {
+    // Without --firewall: on a machine connected already, the console's part again; else next to a
+    // firewall that joined this console, paired with it by itself (below).
+    if (command === "connect" && !s("firewall") && !loadRecord(sys) && !(await joinedAlready(sys, origin))) {
       const theirs = await sudoUserRecord(sys);
       if (theirs) {
         io.err(`This machine was connected by ${theirs.user.name} without sudo: the update unit needs a connect made with sudo. As ${theirs.user.name}, run controlclaw disconnect; then connect again with sudo and the command the console shows.`);
@@ -231,10 +254,9 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     case "install": {
       const installed = await installFirewall(sys, io, { host: b("host"), docker: b("docker"), listen: s("listen"), firewallImage: s("firewall-image"), name: s("name"), ...(s("wireguard") ? { wireguard: s("wireguard") } : {}), ...(joining ? { noOpen: true } : {}) }, net);
       if (installed !== 0 || !joining) return installed;
-      const fingerprint = await adoptFirewall(sys, io, joining.origin, joining.code);
-      if (!fingerprint) return 1;
-      io.out(`This firewall's key: ${fingerprint}`);
-      io.out("In the console, check it shows the same key, then press This is my machine.");
+      const joined = await adoptFirewall(sys, io, joining.origin, joining.code);
+      if (!joined) return 1;
+      io.out(joinedLine(joined));
       return 0;
     }
     case "openclaw install":
@@ -254,17 +276,22 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
           return 1;
         }
         io.out("Connected already: setting up the console's part again, with no pairing.");
-        const ok = await adoptAgent(sys, io, joining.origin, { keepVersion: true });
-        // Never guessed: a vm-agent this run did not install may be any release.
-        if (ok && !sys.exists(AGENT_VERSION_MARK)) io.out("  The vm-agent's release is not recorded here (it was connected without --console, or given by hand), so the console's updates of it stay refused. To record it: sudo controlclaw disconnect, then connect again with the command the console shows.");
-        return ok ? 0 : 1;
+        // The vm-agent's release: kept when recorded, learned when not (`learnVmAgentRelease`).
+        const ok = await adoptAgent(sys, io, joining.origin, { found: true });
+        return ok && sys.exists(AGENT_VERSION_MARK) ? 0 : 1;
       }
       if (!s("firewall")) {
         if (s("ca") || s("code") || s("code-file") || s("proxy") || s("dns")) {
           io.err("--ca, --code, --proxy and --dns go with --firewall <url>. Without it, connect pairs with the firewall on this machine by itself.");
           return 2;
         }
-        return connectHere(sys, io, { mode: s("mode"), name: s("name"), user: s("user"), vmAgent: s("vm-agent"), captureOnly: b("capture-only") }, net);
+        const here = await connectHere(sys, io, { mode: s("mode"), name: s("name"), user: s("user"), vmAgent: s("vm-agent"), captureOnly: b("capture-only"), noOpen: !!joining }, net);
+        if (here !== 0 || !joining || b("capture-only")) return here;
+        if (sys.euid !== 0) {
+          io.out("  Not as root: this agent does not report to the console, and the console cannot update it. Run it again with sudo.");
+          return here;
+        }
+        return (await adoptAgent(sys, io, joining.origin, { vmAgentByHand: !!s("vm-agent") })) ? 0 : 1;
       }
     {
       const connected = await connect(sys, io, {
@@ -325,7 +352,7 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
 }
 
 /** `up`: the menu, or what --all or --here picked. */
-async function up(sys: Sys, io: Io, ask: Ask, net: HereNet, b: (k: string) => boolean, s: (k: string) => string | undefined, joining: { origin: string; code: string } | null = null): Promise<number> {
+async function up(sys: Sys, io: Io, ask: Ask, net: HereNet, b: (k: string) => boolean, s: (k: string) => string | undefined, joining: { origin: string; code: string; inferred?: boolean } | null = null): Promise<number> {
   const picked = [b("all") || b("local"), b("here")].filter(Boolean).length;
   if (picked > 1) {
     io.err("up --all or up --here, not both.");
