@@ -43,6 +43,9 @@ terminal or with `CI` set, and asks on at most two runs. The answer is kept in
 | `brain install [--firewall <url>]` | A brain (GBrain) your agents share: GBrain and Postgres in Docker, the vm-agent in brain mode next to them, its traffic through the firewall. See [`docs/standalone/brain.md`](../../docs/standalone/brain.md). |
 | `brain connect [--firewall <url>]` | The GBrain already running here as a systemd service, behind the firewall: the vm-agent and GBrain's helpers next to it. |
 | `brain disconnect [--purge]`, `brain status` | Undo `brain install` or `brain connect` (`--purge`: an installed brain's data too); what is up. |
+| `console up [--public-url <url> \| --quick-tunnel]` | The self-hosted ControlClaw console in a container on this machine's Docker (Linux, or macOS with Docker Desktop). It creates the firewall and the agents as containers next to it. Prints its address and the first run's `/setup` link. With no public address nothing is published: agents on this machine call it back privately. See [`docs/standalone/quickstart-console.md`](../../docs/standalone/quickstart-console.md). |
+| `console down [--purge]`, `console status`, `console logs [--follow]` | Stop it (its data and its agents stay; `--purge` deletes the data, refused while it has agents), what runs, its log. |
+| `console trust-ca`, `console untrust-ca` | This machine trusts (or stops trusting) the console's own certificate authority for the agents' `https://<agent>.localhost` pages, when the console has no public address: the login keychain on macOS (checked after adding: a certificate for another name must be refused), the browsers' store on Linux, the system's with sudo. The authority can sign names under `.localhost` only. |
 
 Host and remote mode, `install --host` and `openclaw install --host` need root (sudo). Docker mode
 needs root or a member of the `docker` group. Proxy mode needs neither.

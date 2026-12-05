@@ -37,7 +37,7 @@ pub fn register(reg: &mut Registry, app: &Arc<App>, env: &Env, shared: &Shared) 
     if bind.is_empty() {
         return;
     }
-    let Some(origin) = url::Url::parse(&app.config.firewall_url)
+    let Some(origin) = url::Url::parse(&app.config.console_page_base)
         .ok()
         .filter(|u| u.origin().is_tuple())
         .map(|u| u.origin().ascii_serialization())

@@ -1269,7 +1269,7 @@ async fn embeddings_paid_by_the_included_key() {
         "changeId": "chg-emb-chat", "kind": "add", "credentialId": "cred-chatgpt", "provider": "openai",
         "providerName": "ChatGPT", "credKind": "token", "placeholder": "eyJ-cc-codex-placeholder",
         "profileId": "openai:controlclaw-chatgpt", "swap": {"matchDomain": "chatgpt.com", "locations": ["header:authorization"]},
-        "agents": [{"vmId": "vm20", "name": "ea-test", "hostname": "ea-test.vm.controlclaw.com", "model": "openai/gpt-5.6-codex@openai:controlclaw-chatgpt", "role": "primary"}],
+        "agents": [{"vmId": "vm20", "name": "ops-test", "hostname": "ops-test.vm.controlclaw.com", "model": "openai/gpt-5.6-codex@openai:controlclaw-chatgpt", "role": "primary"}],
         "secret": {"token": "chatgpt-oauth-token"},
     })))
     .await
@@ -1278,7 +1278,7 @@ async fn embeddings_paid_by_the_included_key() {
 
     w.agent.clear();
     let before = w.refreshed.load(Ordering::SeqCst);
-    let ea = json!({"vmId": "vm20", "name": "ea-test", "hostname": "ea-test.vm.controlclaw.com"});
+    let ea = json!({"vmId": "vm20", "name": "ops-test", "hostname": "ops-test.vm.controlclaw.com"});
     efw.push(merge(
         ea.clone(),
         json!({"refresh": {"credentialId": "cred-chatgpt", "memory": null}, "embeddings": {"credentialId": "cred-emb", "memory": memory, "allowedModels": only}}),

@@ -136,6 +136,9 @@ pub struct Agents {
     /// An adopted firewall: where an agent paired with this firewall is, from its own pairing record
     /// (`local.db`), never from the control plane's map (docs/plans/byoc.md).
     paired: RwLock<Option<PairedAddr>>,
+    /// The box container image (`/etc/controlclaw/base-image`, read once when the map is made): only
+    /// there does the map's `dial_ip` count. A cloud firewall calls every agent by its name, as before.
+    container: std::sync::atomic::AtomicBool,
 }
 
 /// The address an agent paired at, by its id (`adopted`).
@@ -155,6 +158,7 @@ impl Default for Agents {
             learn: tokio::sync::Mutex::new(Learn { at: None }),
             direct: std::sync::atomic::AtomicBool::new(false),
             paired: RwLock::new(None),
+            container: std::sync::atomic::AtomicBool::new(cc_client::private_cp::is_container_box()),
         }
     }
 }
@@ -256,7 +260,36 @@ impl Agents {
                 return Some(AgentRoute::direct(addr));
             }
         }
-        self.host_for(vm_id).map(AgentRoute::https)
+        let host = self.host_for(vm_id)?;
+        Some(match self.dial_ip(vm_id) {
+            Some(ip) => AgentRoute::https_at(host, ip),
+            None => AgentRoute::https(host),
+        })
+    }
+
+    /// Tests: whether this firewall runs from the box container image (read from the marker otherwise).
+    #[cfg(test)]
+    pub fn set_container_box(&self, on: bool) {
+        self.container.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// An agent in Docker (`dial_ip` in the map): its own private address, used only on the box
+    /// container image, and only when it is the row's `private_ip` and a private IPv4 address (the
+    /// organization's agents network).
+    fn dial_ip(&self, vm_id: &str) -> Option<std::net::Ipv4Addr> {
+        if !self.container.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let row = self
+            .browser
+            .read()
+            .ok()?
+            .iter()
+            .find(|i| vm_id_of(i) == vm_id)
+            .cloned()?;
+        let dial = str_field(&row, "dial_ip")?;
+        let ip: std::net::Ipv4Addr = dial.parse().ok()?;
+        (ip.is_private() && str_field(&row, "private_ip") == Some(dial)).then_some(ip)
     }
 
     /// `movedAgents`: agents the map now names at another address than the pinned one.
@@ -337,6 +370,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// An agent in Docker: its name over HTTPS, dialled at its own private address, only when the
+    /// console's `dial_ip` is the row's private address and a private one.
+    #[test]
+    fn an_agent_in_docker_is_dialled_at_its_own_address() {
+        let agents = Agents::default();
+        agents.set_container_box(true);
+        agents.set(&[
+            json!({"vm_id": "vm_1", "private_ip": "172.30.16.10", "hostname": "atlas.localhost", "dial_ip": "172.30.16.10"}),
+            json!({"vm_id": "vm_2", "private_ip": "172.30.16.11", "hostname": "b.localhost", "dial_ip": "172.30.16.12"}),
+            json!({"vm_id": "vm_3", "private_ip": "8.8.8.8", "hostname": "c.example", "dial_ip": "8.8.8.8"}),
+            json!({"vm_id": "vm_4", "private_ip": "10.0.0.4", "hostname": "d.example"}),
+        ]);
+        let at = agents.route_for("vm_1").expect("route");
+        assert_eq!(at.base, "https://atlas.localhost/__cc/agent");
+        assert_eq!(at.dial, Some(std::net::Ipv4Addr::new(172, 30, 16, 10)));
+        assert_eq!(
+            agents.route_for("vm_2").and_then(|r| r.dial),
+            None,
+            "another address than its own"
+        );
+        assert_eq!(
+            agents.route_for("vm_3").and_then(|r| r.dial),
+            None,
+            "not a private address"
+        );
+        assert_eq!(agents.route_for("vm_4").and_then(|r| r.dial), None, "a box at Hetzner");
+    }
+
+    /// A firewall that is not the box container image (a cloud firewall) never dials `dial_ip`,
+    /// whatever the map says: it calls the agent by its name, as before (review of PR 909, finding 2).
+    #[test]
+    fn a_cloud_firewall_ignores_dial_ip() {
+        let agents = Agents::default();
+        agents.set_container_box(false);
+        agents
+            .set(&[json!({"vm_id": "vm_1", "private_ip": "10.0.0.3", "hostname": "a.example", "dial_ip": "10.0.0.3"})]);
+        assert_eq!(agents.route_for("vm_1"), Some(AgentRoute::https("a.example".into())));
+    }
+
     /// The route: a hostname over HTTPS, unless the firewall is standalone and the row has a
     /// well-formed `agent_addr`.
     #[test]
@@ -355,7 +427,8 @@ mod tests {
             agents.route_for("vm_1"),
             Some(AgentRoute {
                 host: "10.0.0.2".into(),
-                base: "http://10.0.0.2:3100".into()
+                base: "http://10.0.0.2:3100".into(),
+                dial: None,
             })
         );
         assert_eq!(agents.route_for("vm_2"), None, "not an ip:port");

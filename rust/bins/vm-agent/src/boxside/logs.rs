@@ -853,7 +853,7 @@ pub mod page {
         vm_id: &str,
     ) -> Resp {
         let policy = cc_origin::OriginPolicy {
-            allowed: vec![access.allowed_origins().0],
+            allowed: access.own_origins(),
             allow_top_level_navigation: false,
             uncredentialed: cc_origin::Uncredentialed::Allow,
         };

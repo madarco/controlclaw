@@ -1,7 +1,3 @@
-<p align="center">
-  <img src=".github/assets/hero.png" alt="ControlClaw: the AI firewall for OpenClaw. Open source, AGPL-3.0. AI content rules, AI log review, password swap, human approvals, secrets off the agent, MCP manager, email rules, complete logs. Run it with npx controlclaw up." width="100%">
-</p>
-
 # ControlClaw
 
 ControlClaw is an AI firewall and control panel for [OpenClaw](https://openclaw.ai). It filters every
@@ -24,10 +20,6 @@ backups.
 - **MCP manager.** Your MCP servers in one place, with their keys on the firewall.
 - **Email rules.** You decide whom the agent can email, and who can email it.
 - **Complete logs.** Every request and tool call, live, with the agent that made it.
-
-<p align="center">
-  <img src=".github/assets/panel-overview.png" alt="The firewall's panel: requests per minute, blocked requests, response time, the traffic chart and the live requests" width="100%">
-</p>
 
 ## Three ways to run it
 
@@ -122,10 +114,6 @@ Site rules say which sites agents may reach: allow, ask you first, or block. Mes
 sentences that the firewall's AI applies to what agents send and receive on Telegram, Slack, email,
 websites, webhooks and apps. A message rule can stop a message, hold it for you, or only record it.
 One rule is always on: a password, key or token never leaves.
-
-<p align="center">
-  <img src=".github/assets/panel-security-rules.png" alt="Security rules in the panel: four messages rules written as sentences, each with the channels it checks and what it does" width="100%">
-</p>
 
 ## More docs
 

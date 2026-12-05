@@ -35,7 +35,7 @@ fn oc_answer(oc: &Mutex<Oc>, g: &testing::Got) -> Answer {
     if path.starts_with("/v1/providers/") && path.ends_with("/setup") {
         return envelope(json!({"service": "gitea",
             "auth": [{"type": "api_key", "fields": [{"key": "apiKey", "label": "Token", "inputType": "password", "required": true, "secret": true}]}],
-            "oauthClient": {"configured": false, "expectedRedirectUri": "https://controlclaw.io/oauth/callback", "missingFields": ["clientId"]}}));
+            "oauthClient": {"configured": false, "expectedRedirectUri": "https://console.example.com/oauth/callback", "missingFields": ["clientId"]}}));
     }
     if path == "/v1/connections" && m == "GET" {
         return envelope(Value::Array(oc.connections.clone()));

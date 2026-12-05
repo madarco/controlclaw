@@ -25,6 +25,7 @@ fn config(dir: &std::path::Path) -> Config {
         box_id: "fw_1".into(),
         proxy_config_dir: dir.join("run"),
         firewall_url: String::new(),
+        console_page_base: String::new(),
         ingress_port: 0,
         ingress_bind: "127.0.0.1".into(),
         firewall_poll_ms: 50,
@@ -349,8 +350,10 @@ fn registered_actions_match_the_contract() {
             // A standalone firewall: no console, its own control plane.
             cfg.mode = crate::app::Mode::Standalone;
             cfg.firewall_url = String::new();
+            cfg.console_page_base = String::new();
         } else {
             cfg.firewall_url = "http://127.0.0.1:9/api/vm-agent/firewall".into();
+            cfg.console_page_base = cfg.firewall_url.clone();
         }
         std::fs::create_dir_all(dir.join("keys")).expect("keys dir");
         std::fs::write(dir.join("keys/vm_hostname"), "fw.example").expect("hostname");

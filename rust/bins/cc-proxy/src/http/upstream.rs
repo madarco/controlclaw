@@ -551,6 +551,21 @@ async fn dial_io(
         if !tls {
             return Ok((Box::new(tcp), false, false));
         }
+        // The private control plane: its own CA only, no copied fingerprint (`net::private_cp`).
+        if let Some(pin) = ctx
+            .config
+            .control_plane_pin
+            .as_ref()
+            .filter(|_| d.name == cc_client::private_cp::PRIVATE_NAME)
+        {
+            let offered = alpn.map_or_else(|| hello.alpn.clone(), <[Vec<u8>]>::to_vec);
+            let stream = tokio::time::timeout(CONNECT_TIMEOUT, crate::tls::config::connect_private(pin, offered, tcp))
+                .await
+                .map_err(|_| UpstreamError::Failed(format!("TLS handshake with {} timed out", d.name)))?
+                .map_err(|e| UpstreamError::Failed(format!("TLS handshake with {} failed: {e}", d.name)))?;
+            let h2 = stream.get_ref().1.alpn_protocol() == Some(H2);
+            return Ok((Box::new(stream), h2, false));
+        }
         let stream = tokio::time::timeout(
             CONNECT_TIMEOUT,
             ctx.mirror.connect(hello, alpn, &d.name, tcp, allow_weak),

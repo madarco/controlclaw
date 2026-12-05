@@ -3,3 +3,20 @@ dist
 rust/target
 rust/target-*
 rust/dist
+# The console (apps/saas): build output, local files, secrets
+.next/
+/out/
+.source/
+.turbo
+*.tsbuildinfo
+next-env.d.ts
+.env*
+!.env.example
+*.pem
+dev.log
+ngrok.log
+magic-link.txt
+.vercel
+.DS_Store
+playwright-report/
+test-results/

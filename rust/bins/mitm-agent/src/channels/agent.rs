@@ -254,7 +254,16 @@ impl AgentClient {
             cc_auth::sign::agent_token(&self.keys, &self.box_id, &target.vm_id, purpose_for_path(&path), claims)
                 .map_err(|e| AgentError::new(e.to_string()))?;
         let url = format!("{}{path}", route.base);
-        let client = self.http.get();
+        // An agent in Docker (`dial_ip`, only on the box container image): its name, at its own
+        // address, its certificate still checked. Without it a `.localhost` name resolves to this
+        // firewall's own loopback, and every channel call to the agent failed.
+        let client = match route.dial {
+            Some(ip) => self
+                .http
+                .get_resolved(&route.host, std::net::SocketAddr::from((ip, 443)))
+                .map_err(|_| AgentError::new("fetch failed"))?,
+            None => self.http.get(),
+        };
         let mut req = if method == "POST" {
             client.post(&url)
         } else {
@@ -267,8 +276,11 @@ impl AgentClient {
         let res = match req.send().await {
             Ok(r) => r,
             Err(e) if e.is_timeout() => return Err(AgentError::timeout()),
-            // What Node's fetch says for every network failure.
-            Err(_) => return Err(AgentError::new("fetch failed")),
+            // What Node's fetch says for every network failure; the cause goes to the log.
+            Err(e) => {
+                tracing::info!("[channels] {method} {} failed: {e}", route.host);
+                return Err(AgentError::new("fetch failed"));
+            }
         };
         let status = res.status().as_u16();
         let raw = if bounded {

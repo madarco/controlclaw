@@ -745,7 +745,7 @@ mod tests {
             let ip: IpAddr = ip.parse().expect("ip");
             assert!(gateway_ip_allowed(ip, false).is_ok(), "{ip}");
         }
-        let public: IpAddr = "78.47.18.86".parse().expect("ip");
+        let public: IpAddr = "93.184.216.34".parse().expect("ip");
         assert!(gateway_ip_allowed(public, false).is_err(), "the token in clear");
         assert!(gateway_ip_allowed(public, true).is_ok());
     }

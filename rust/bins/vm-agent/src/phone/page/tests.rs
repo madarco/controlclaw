@@ -155,7 +155,7 @@ async fn history_needs_an_enrolled_browser_on_this_origin_and_deleting_needs_wri
     );
     let body: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(body["available"], true);
-    assert_eq!(body["calls"][0]["from"], "…4183", "numbers leave the box masked");
+    assert_eq!(body["calls"][0]["from"], "…0142", "numbers leave the box masked");
     assert!(
         body["calls"][0].get("transcript").is_none(),
         "the list carries no transcript"

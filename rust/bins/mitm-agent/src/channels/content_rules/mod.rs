@@ -362,7 +362,7 @@ pub fn register(reg: &mut Registry, app: &Arc<App>, deps: ContentDeps) {
             let app = app.clone();
             Arc::new(move |vm: &str| app.contracts.identities.require().ok()?.agent(vm)?.name)
         };
-        let firewall_url = app.config.firewall_url.clone();
+        let firewall_url = app.config.console_page_base.clone();
         let console = Arc::new(move || {
             firewall_url
                 .starts_with("http")

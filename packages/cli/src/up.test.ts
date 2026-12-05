@@ -599,19 +599,19 @@ test("open: the link with the setup token in its fragment, the desktop's browser
   assert.equal(await installFirewall(sys, io(), { firewallImage: IMAGE }, firewall("x").net), 0);
 
   const o = io();
-  assert.equal(await open(sys, o, NEW_PANEL), 0);
+  assert.equal(await open(sys, o, NEW_PANEL, "linux"), 0);
   assert.match(o.lines.join("\n"), /Firewall panel: http:\/\/127.0.0.1:8800\/#setup=beef22/);
   assert.match(o.lines.join("\n"), /ssh -L 8800:127.0.0.1:8800 /);
   assert.match(o.lines.join("\n"), /Every site is allowed and logged\. To lock it down: Internet access, Every other site: Block\./, "a new firewall says what it does");
 
   const o2 = io();
-  assert.equal(await open(sys, o2, { session: async () => ({ setup: false }) }), 0);
+  assert.equal(await open(sys, o2, { session: async () => ({ setup: false }) }, "linux"), 0);
   assert.match(o2.lines.join("\n"), /Firewall panel: http:\/\/127.0.0.1:8800$/m, "no token once there is an admin");
 
   sys.env = { DISPLAY: ":0", SUDO_USER: "claw" };
   sys.calls = [];
   const o3 = io();
-  assert.equal(await open(sys, o3, NEW_PANEL), 0);
+  assert.equal(await open(sys, o3, NEW_PANEL, "linux"), 0);
   // Not on a command line every user can read: a page only claw can read, removed after.
   const opened = sys.ran().find((l) => l.includes("xdg-open"))!;
   assert.match(opened, /^runuser -u claw -- env DISPLAY=:0 HOME=\/home\/claw XDG_RUNTIME_DIR=\/run\/user\/1001 xdg-open file:\/\/\/home\/claw\/controlclaw-open-[0-9a-f]{12}\.html$/);
@@ -623,8 +623,23 @@ test("open: the link with the setup token in its fragment, the desktop's browser
   assert.doesNotMatch(o3.lines.join("\n"), /beef22/, "not printed when the browser has it");
 
   const o4 = io();
-  assert.equal(await open(sys, o4, { session: async () => null }), 1);
+  assert.equal(await open(sys, o4, { session: async () => null }, "linux"), 1);
   assert.match(o4.lines.join("\n"), /No firewall panel answers/);
+});
+
+test("open on macOS: the browser through `open`, as the user at the desktop, with no DISPLAY and no /etc/passwd entry", async () => {
+  const sys = upMachine("docker", "/Users/me/.config/controlclaw/firewall");
+  sys.euid = 501;
+  sys.env = { HOME: "/Users/me", USER: "me" };
+  assert.equal(await installFirewall(sys, io(), { firewallImage: IMAGE }, firewall("x").net), 0);
+  sys.calls = [];
+  const o = io();
+  assert.equal(await open(sys, o, NEW_PANEL, "darwin"), 0);
+  const opened = sys.ran().find((l) => /^open file:/.test(l))!;
+  assert.match(opened, /^open file:\/\/\/Users\/me\/controlclaw-open-[0-9a-f]{12}\.html$/);
+  assert.doesNotMatch(sys.ran().join("\n"), /beef22/, "the token is not on a command line");
+  assert.ok(!sys.ran().some((l) => l.includes("xdg-open")));
+  assert.match(o.lines.join("\n"), /Opened the firewall's panel/);
 });
 
 test("install --wireguard: the tunnel's settings, NET_ADMIN, and the UDP port and pairing on that address", () => {

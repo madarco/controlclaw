@@ -33,8 +33,8 @@ test("a busy agent is not unreadable: it is restarting and will answer", () => {
 });
 
 test("links per channel", () => {
-  assert.equal(startChatHref({ type: "telegram", username: "marco_bot" }), "https://t.me/marco_bot");
-  assert.equal(startChatName({ type: "telegram", username: "marco_bot" }), "@marco_bot");
+  assert.equal(startChatHref({ type: "telegram", username: "marco_example_bot" }), "https://t.me/marco_example_bot");
+  assert.equal(startChatName({ type: "telegram", username: "marco_example_bot" }), "@marco_example_bot");
   assert.equal(startChatHref({ type: "telegram", username: null }), null);
   assert.equal(startChatHref({ type: "slack", appId: "A012AB", teamId: "T01", appName: "ops" }), "https://slack.com/app_redirect?app=A012AB&team=T01");
   assert.equal(startChatHref({ type: "slack", appId: "A012AB", teamId: null, appName: null }), "https://slack.com/app_redirect?app=A012AB");
@@ -49,9 +49,9 @@ test("the Slack app id comes out of the app-level token", () => {
 });
 
 test("Telegram lookup: a refused token is invalid, a network failure is unknown", async () => {
-  assert.deepEqual(await lookupTelegramBot("1:x", async () => ({ status: 200, body: { ok: true, result: { username: "marco_bot" } } })), {
+  assert.deepEqual(await lookupTelegramBot("1:x", async () => ({ status: 200, body: { ok: true, result: { username: "marco_example_bot" } } })), {
     kind: "ok",
-    value: { username: "marco_bot" },
+    value: { username: "marco_example_bot" },
   });
   assert.deepEqual(await lookupTelegramBot("1:x", async () => ({ status: 401, body: { ok: false } })), { kind: "invalid" });
   assert.deepEqual(await lookupTelegramBot("1:x", async () => null), { kind: "unknown" });

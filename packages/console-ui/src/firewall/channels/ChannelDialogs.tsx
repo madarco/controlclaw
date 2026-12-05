@@ -32,6 +32,7 @@ import {
   type CodeDialogPhase,
 } from "../../lib/code-dialog";
 import { RECOVERY_SENT_VIA } from "../../lib/recovery-confirm-schema";
+import { CONTAINER_NO_CODE_TITLE, CONTAINER_NO_CODE_WHY, containerCode } from "../../lib/container-code";
 import { RecoveryKeyConfirm, type LoadRecoveryChallenge } from "../change/RecoveryKeyConfirm";
 import { useOptionalApi } from "../../lib/api";
 import type { CodeTapView } from "../../lib/code-tap-schema";
@@ -181,7 +182,7 @@ export function TelegramDialog({
           {!replace && (
             <div className="grid gap-1.5">
               <Label htmlFor="tg-label">Bot name (optional)</Label>
-              <Input id="tg-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="@marcobot" maxLength={80} />
+              <Input id="tg-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="@marco_example_bot" maxLength={80} />
             </div>
           )}
           {!replace && <AgentPicker agents={agents} value={vmId} onChange={setVmId} />}
@@ -540,6 +541,10 @@ function sameCodeChange(a: CodeChange, b: CodeChange | null): boolean {
  * When no channel could deliver the code, the firewall says so with `sentVia: "recovery-key"` and
  * seals the answer to the organization's recovery key instead; the dialog then asks for that key
  * (`RecoveryKeyConfirm`) and sends the answer in the code's place. Same states, same Confirm.
+ *
+ * A firewall that is a container on this console's Docker answers its code in `sentVia`
+ * (`container:123456`, `lib/container-code.ts`): the dialog asks for nothing and confirms with it
+ * at once, through the same `onSubmit`, and says why no code is needed.
  */
 export function ConfirmCodeDialog({
   change,
@@ -583,6 +588,7 @@ export function ConfirmCodeDialog({
   const shown = change ?? (holdsOpen(phase) ? held : null);
   const open = !!shown;
   const byRecoveryKey = shown?.sentVia === RECOVERY_SENT_VIA;
+  const noCode = containerCode(shown?.sentVia);
   const busy = isBusy(phase);
   const final = phase.kind === "failed" && phase.final;
   // Approve with a button (docs/plans/channel-approval-buttons.md): a code sent to Telegram comes
@@ -595,11 +601,14 @@ export function ConfirmCodeDialog({
   const tapHandled = useRef<string | null>(null);
   const loadTap = useRef(loadCodeTap);
   loadTap.current = loadCodeTap;
+  // A demo pinned to a phase shows it as it is, with nothing sent on its own.
+  const noCodeHandled = useRef<string | null>(initialPhase ? (change?.id ?? "change") : null);
   useEffect(() => {
     if (open) return;
     setCode("");
     setTapRead(null);
     tapHandled.current = null;
+    noCodeHandled.current = null;
     dispatch({ type: "reset" });
   }, [open]);
   useEffect(() => {
@@ -669,6 +678,14 @@ export function ConfirmCodeDialog({
     }
     // `submit` and `onCancel` are new functions on every render; what decides is the tap and the phase.
   }, [tap, tapId, phase, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A container firewall's change: confirmed once per change with the code it answered.
+  useEffect(() => {
+    const id = shown?.id ?? "change";
+    if (!noCode || noCodeHandled.current === id || !canSubmit(phase)) return;
+    noCodeHandled.current = id;
+    void submit(noCode);
+    // As with the tap: what decides is the change and the phase, not the new `submit`.
+  }, [noCode, shown?.id, phase]); // eslint-disable-line react-hooks/exhaustive-deps
   // A final failure keeps the dialog open on its own phase (`holdsOpen`), after the caller has
   // already dropped the change. Closing it must end that phase too, or Close does nothing.
   const close = () => {
@@ -678,11 +695,23 @@ export function ConfirmCodeDialog({
   const tapApproved = tap?.state === "approved";
   const via = shown?.sentVia ? shown.sentVia.replace(/^(\w+):/, (_, t: string) => `${t[0].toUpperCase()}${t.slice(1)} (`) + ")" : "your connected channel";
   const locked = busy || final || state.busy;
-  const line = tapApproved && phase.kind === "confirming" ? "Approved in Telegram. Applying the change…" : busyLine(phase);
+  const line =
+    tapApproved && phase.kind === "confirming"
+      ? "Approved in Telegram. Applying the change…"
+      : noCode && (phase.kind === "confirming" || phase.kind === "applying")
+        ? "Applying the change…"
+        : busyLine(phase);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !busy && !state.busy && close()}>
       <DialogContent className="sm:max-w-[460px]" data-testid="channel-dialog-code" data-phase={phase.kind} aria-busy={busy}>
-        {byRecoveryKey ? (
+        {noCode ? (
+          <DialogHeader>
+            <DialogTitle>{CONTAINER_NO_CODE_TITLE}</DialogTitle>
+            <DialogDescription data-testid="channel-code-container">
+              <span className="text-ink">{shown?.summary}</span>. {CONTAINER_NO_CODE_WHY}
+            </DialogDescription>
+          </DialogHeader>
+        ) : byRecoveryKey ? (
           <DialogHeader>
             <DialogTitle>Confirm with your recovery key</DialogTitle>
             <DialogDescription>
@@ -731,7 +760,7 @@ export function ConfirmCodeDialog({
             void submit();
           }}
         >
-          {byRecoveryKey ? null : (
+          {byRecoveryKey || noCode ? null : (
           <InputOTP
             maxLength={CODE_LENGTH}
             value={code}
@@ -765,7 +794,7 @@ export function ConfirmCodeDialog({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {line}
               </>
-            ) : final ? null : (
+            ) : final || noCode ? null : (
               <>
                 {left === "expired" ? "The code expired. Cancel and start the change again." : left ? `Expires in ${left}` : ""}
                 {typeof shown?.attemptsLeft === "number" && shown.attemptsLeft < 5 ? ` · ${shown.attemptsLeft} ${shown.attemptsLeft === 1 ? "try" : "tries"} left` : ""}
@@ -784,10 +813,11 @@ export function ConfirmCodeDialog({
           <Button variant="outline" onClick={close} disabled={busy || state.busy} data-testid="channel-code-cancel">
             {final ? "Close" : "Cancel change"}
           </Button>
-          {final ? null : (
-            <Button onClick={() => void submit()} disabled={!value || locked || left === "expired"} data-testid="channel-code-submit">
+          {final || (noCode && phase.kind !== "failed") ? null : (
+            // A container firewall's change whose confirm failed: Try again sends the same code.
+            <Button onClick={() => void submit(noCode ?? value)} disabled={!(noCode ?? value) || locked || left === "expired"} data-testid="channel-code-submit">
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              {submitLabel(phase)}
+              {noCode && phase.kind === "failed" ? "Try again" : submitLabel(phase)}
             </Button>
           )}
         </DialogFooter>

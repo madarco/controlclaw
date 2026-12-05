@@ -48,7 +48,12 @@ async function setupToken(sys: Sys): Promise<{ token: string | null; hint: strin
   return { token: setupTokenIn(j.stdout), hint: "sudo journalctl -u controlclaw-mitm-agent | grep 'no admin yet'" };
 }
 
-export async function open(sys: Sys, io: Io, net: OpenNet = realOpenNet): Promise<number> {
+/** The program that opens a link in the desktop's browser: `open` on macOS, `xdg-open` elsewhere. */
+export function opener(platform: NodeJS.Platform = process.platform): string {
+  return platform === "darwin" ? "open" : "xdg-open";
+}
+
+export async function open(sys: Sys, io: Io, net: OpenNet = realOpenNet, platform: NodeJS.Platform = process.platform): Promise<number> {
   const s = await net.session();
   if (!s) {
     io.err(`No firewall panel answers on ${PANEL}. Start one with controlclaw up (or up --local), or check it with controlclaw status.`);
@@ -62,10 +67,13 @@ export async function open(sys: Sys, io: Io, net: OpenNet = realOpenNet): Promis
     if (token) link = `${PANEL}/#setup=${token}`;
     else io.out(`The panel asks for its setup token: ${hint}${sys.euid === 0 ? "" : " (with sudo)"}`);
   }
-  if (sys.env.DISPLAY || sys.env.WAYLAND_DISPLAY) {
+  // A Mac at its desktop has no DISPLAY: `open` reaches the person's browser from their session.
+  if (sys.env.DISPLAY || sys.env.WAYLAND_DISPLAY || (platform === "darwin" && sys.euid !== 0)) {
     // As the person at the desktop, not root: their browser, their profile.
-    const user = sys.euid === 0 ? (sys.env.SUDO_USER ? userByName(sys, sys.env.SUDO_USER) : null) : userByUid(sys, sys.euid);
-    if (user && user.uid !== 0 && (await desktopOpen(sys, user, link))) {
+    // macOS keeps its people in Directory Services, not /etc/passwd: the session's own HOME and USER.
+    const self = userByUid(sys, sys.euid) ?? (platform === "darwin" && sys.env.HOME && sys.env.USER ? { name: sys.env.USER, uid: sys.euid, gid: -1, home: sys.env.HOME } : null);
+    const user = sys.euid === 0 ? (sys.env.SUDO_USER ? userByName(sys, sys.env.SUDO_USER) : null) : self;
+    if (user && user.uid !== 0 && (await desktopOpen(sys, user, link, opener(platform)))) {
       io.out(`Opened the firewall's panel: ${PANEL}`);
       if (policy) io.out(policy);
       return 0;
@@ -86,11 +94,11 @@ const PAGE_SECONDS = 15;
  * page only `user` can read, in their home (a snap browser cannot read /tmp or hidden folders),
  * sends the browser on, and is removed after a few seconds.
  */
-async function desktopOpen(sys: Sys, user: User, link: string): Promise<boolean> {
+async function desktopOpen(sys: Sys, user: User, link: string, program: string): Promise<boolean> {
   const env: Record<string, string> = {};
   for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"]) if (sys.env[k]) env[k] = sys.env[k]!;
   const as = sys.euid === 0 ? user : undefined;
-  if (!link.includes("#")) return (await sys.run(["xdg-open", link], { user: as, env, timeoutMs: 20_000 })).code === 0;
+  if (!link.includes("#")) return (await sys.run([program, link], { user: as, env, timeoutMs: 20_000 })).code === 0;
   const page = join(user.home, `controlclaw-open-${randomBytes(6).toString("hex")}.html`);
   const html = `<!doctype html><meta charset="utf-8"><title>ControlClaw</title><script>location.replace(${JSON.stringify(link)})</script>\n`;
   try {
@@ -99,7 +107,7 @@ async function desktopOpen(sys: Sys, user: User, link: string): Promise<boolean>
     return false;
   }
   try {
-    const r = await sys.run(["xdg-open", `file://${page}`], { user: as, env, timeoutMs: 20_000 });
+    const r = await sys.run([program, `file://${page}`], { user: as, env, timeoutMs: 20_000 });
     if (r.code === 0) await sys.run(["sleep", String(PAGE_SECONDS)]);
     return r.code === 0;
   } finally {

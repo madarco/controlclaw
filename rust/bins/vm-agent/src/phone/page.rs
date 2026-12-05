@@ -160,10 +160,10 @@ async fn handle(ctx: &PageContext, phone: &Phone, req: Req) -> Resp {
 
     // Every box is one site with its neighbours, so SameSite decides nothing: same origin only.
     let (parts, body) = req.into_parts();
-    let own = access.as_ref().and_then(|a| a.allowed_origins().0);
+    let own = access.as_ref().map(|a| a.own_origins()).unwrap_or_default();
     let facts = cc_origin::agent_request_facts(parts.method.as_str(), &parts.headers, None);
     let policy = cc_origin::OriginPolicy {
-        allowed: vec![own],
+        allowed: own,
         allow_top_level_navigation: false,
         ..Default::default()
     };

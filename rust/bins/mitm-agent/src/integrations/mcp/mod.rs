@@ -107,7 +107,8 @@ pub fn register(
         let origin = if standalone {
             crate::core::local_cp::panel_origin()
         } else {
-            url::Url::parse(&firewall_url)
+            // OAuth comes back to the console in the person's browser.
+            url::Url::parse(&app.config.console_page_base)
                 .map(|u| u.origin().ascii_serialization())
                 .unwrap_or_default()
         };

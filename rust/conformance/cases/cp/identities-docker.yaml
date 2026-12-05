@@ -1,0 +1,24 @@
+name: cp GET /identities, agents in Docker
+agent: control-plane
+endpoint: /identities
+# The endpoint is both targets'; these steps are the SaaS console's Docker agents only (a standalone
+# firewall's control plane has none), so each is marked saas-only and the local target skips it.
+scope: both
+seed:
+  vms:
+    - {id: cpdk_fw, role: mitm, name: fw, private_ip: 172.31.16.2, provider: docker, domain_suffix: localhost}
+    - {id: cpdk_l1, role: openclaw, name: cpdk-l1, private_ip: 172.31.16.10, provider: docker, domain_suffix: localhost}
+    - {id: cpdk_p1, role: openclaw, name: cpdk-p1, private_ip: 172.31.16.11, provider: docker, domain_suffix: agents.example.com}
+steps:
+  # dial_ip: where the firewall dials an agent in Docker named under .localhost or .internal (its own
+  # address on the agents network, its name kept for TLS). An agent with a public name has none and is
+  # called by its name; the firewall uses dial_ip only on the box container image.
+  - name: an agent named for this machine gets its own address to be dialled at; one with a public name does not
+    scope: saas-only
+    request: {method: GET, path: /api/vm-agent/identities, as: cpdk_fw}
+    expect:
+      status: 200
+      json:
+        identities:
+          - {vm_id: cpdk_l1, private_ip: 172.31.16.10, name: cpdk-l1, hostname: cpdk-l1.localhost, access_hostname: $any, status: running, role: openclaw, dial_ip: 172.31.16.10}
+          - {vm_id: cpdk_p1, private_ip: 172.31.16.11, name: cpdk-p1, hostname: cpdk-p1.agents.example.com, access_hostname: $any, status: running, role: openclaw, dial_ip: $absent}

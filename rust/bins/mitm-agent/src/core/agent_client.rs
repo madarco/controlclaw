@@ -458,7 +458,14 @@ impl AgentClient {
             None => route.base.clone(),
         };
         let url = format!("{base}{path}");
-        let client = self.http.get();
+        // An agent in Docker: its name, at its own address (its certificate is still checked).
+        let client = match (route.dial, &self.base_for) {
+            (Some(ip), None) => self
+                .http
+                .get_resolved(&route.host, std::net::SocketAddr::from((ip, 443)))
+                .map_err(|_| AgentError::Network(NetError::Other))?,
+            _ => self.http.get(),
+        };
         let mut req = if method == "POST" {
             client.post(&url)
         } else {

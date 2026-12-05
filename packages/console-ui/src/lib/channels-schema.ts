@@ -232,7 +232,7 @@ export type AgentBoxReadState = { boxRead: BoxRead; pairingsError: PairingsError
 export type CodeRecipientView = {
   connectionId: string;
   type: AgentChannelType;
-  /** The connection the sender can talk to, e.g. "@moma_fambot". */
+  /** The connection the sender can talk to, e.g. "@atlas_example_bot". */
   connectionLabel: string | null;
   senderId: string;
   /** OpenClaw's own name for them, when it has one. Never invented, so this is often null. */

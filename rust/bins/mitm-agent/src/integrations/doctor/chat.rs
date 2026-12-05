@@ -133,7 +133,7 @@ pub fn notice(app: &App, heading: Option<&str>, text: &str, id: Option<&str>, sc
 
 /// `fwConsoleUrl(vmId)`.
 pub fn fw_console_url(app: &App, vm_id: &str) -> Option<String> {
-    let f = &app.config.firewall_url;
+    let f = &app.config.console_page_base;
     let u = url::Url::parse(f)
         .ok()
         .filter(|u| f.starts_with("http") && u.origin().is_tuple())?;

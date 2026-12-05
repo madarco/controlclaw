@@ -157,6 +157,18 @@ impl Router {
     }
 
     pub fn dispatch(&self, req: Req, ctx: Ctx) -> BoxFuture<Resp> {
+        // The `Host` the browser used, for the handlers that answer differently per name
+        // (`request_host`): an agent's pages at its own name or at its tailnet name.
+        let host = req
+            .headers()
+            .get(http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|h| h.to_ascii_lowercase());
+        let fut = self.dispatch_inner(req, ctx);
+        Box::pin(REQUEST_HOST.scope(host, fut))
+    }
+
+    fn dispatch_inner(&self, req: Req, ctx: Ctx) -> BoxFuture<Resp> {
         let (parts, body) = req.into_parts();
         if let Some(up) = &self.upgrades
             && is_upgrade(&parts)
@@ -186,6 +198,24 @@ impl Router {
             }
         }
     }
+}
+
+tokio::task_local! {
+    static REQUEST_HOST: Option<String>;
+}
+
+/// The `Host` header of the request being handled (lowercase, port included when sent), set by
+/// `Router::dispatch`; `None` outside a request or when the request had none.
+pub fn request_host() -> Option<String> {
+    REQUEST_HOST.try_with(Clone::clone).ok().flatten()
+}
+
+/// `request_host` without a port.
+pub fn request_hostname() -> Option<String> {
+    request_host().map(|h| match h.rsplit_once(':') {
+        Some((name, port)) if !name.ends_with(']') && port.bytes().all(|c| c.is_ascii_digit()) => name.to_string(),
+        _ => h,
+    })
 }
 
 /// An upgrade as Node sees one (llhttp's upgrade flag): an `Upgrade` header and `upgrade` among

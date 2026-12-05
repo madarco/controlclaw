@@ -116,8 +116,8 @@ fn only_the_vm_agent_phone_lines_reach_the_log_masked() {
         Some(json!("info"))
     );
     assert_eq!(
-        map_agent_phone_record(&r, &rec("[phone] caller +14434481953")).map(|l| l["message"].clone()),
-        Some(json!("[phone] caller +…1953"))
+        map_agent_phone_record(&r, &rec("[phone] caller +14155550143")).map(|l| l["message"].clone()),
+        Some(json!("[phone] caller +…0143"))
     );
     assert_eq!(
         map_agent_phone_record(&r, &rec("[files] opened /home/controlclaw/secret.md")),

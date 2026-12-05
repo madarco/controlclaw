@@ -13,6 +13,7 @@ pub mod head;
 pub mod hosts;
 pub mod identity;
 pub mod io;
+pub mod private_cp;
 pub mod rules;
 pub mod target;
 

@@ -983,7 +983,7 @@ impl LoginsFirewall {
     }
 
     fn console_origin(&self) -> Option<String> {
-        url::Url::parse(&self.app.config.firewall_url)
+        url::Url::parse(&self.app.config.console_page_base)
             .ok()
             .filter(|u| u.origin().is_tuple())
             .map(|u| u.origin().ascii_serialization())

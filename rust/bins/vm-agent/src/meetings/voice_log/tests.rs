@@ -42,7 +42,7 @@ fn the_owners_chat_is_the_first_approved_telegram_sender() {
         None
     );
     assert_eq!(
-        owner_chat(&[a("whatsapp", "393331234567", "2026-10-01T00:00:00.000Z")]),
+        owner_chat(&[a("whatsapp", "447700900456", "2026-10-01T00:00:00.000Z")]),
         None
     );
     assert_eq!(owner_chat(&[]), None);

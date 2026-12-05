@@ -488,7 +488,8 @@ fn register_controls(reg: &mut Registry, app: &Arc<App>, core: &Arc<Core>) {
             core.agent.clone(),
             core.kit("tailscale"),
             on_ts,
-        ));
+        )
+        .with_runner(app.runner.clone()));
         tracing::info!(
             "[mitm-agent] tailscale store loaded ({} agent(s) on the tailnet)",
             t.summary().len()
@@ -500,6 +501,9 @@ fn register_controls(reg: &mut Registry, app: &Arc<App>, core: &Arc<Core>) {
         handle(reg, "tailscale.confirm", &t, |t, p| async move { t.confirm(p).await });
         handle(reg, "tailscale.cancel", &t, |t, p| async move { t.cancel(p) });
         core.beat.feature("tailscale", || true);
+        // Remote access on a self-hosted console: Serve joins, and this firewall joining itself.
+        // Only where the console asked for it (the role's marker, on the box container image).
+        core.beat.feature("tailnet_serve", cc_client::private_cp::tailnet_serve_on);
 
         // Nothing to load and nothing to fail: never quietly unavailable.
         let d = Arc::new(devices::Devices::new(core.agent.clone(), core.kit("devices")));

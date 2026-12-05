@@ -63,7 +63,9 @@ struct Page {
 async fn page() -> Page {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = testing::app(dir.path());
-    Arc::get_mut(&mut app).expect("fresh").config.firewall_url = "https://console.example/api/vm-agent/firewall".into();
+    let cfg = &mut Arc::get_mut(&mut app).expect("fresh").config;
+    cfg.firewall_url = "https://console.example/api/vm-agent/firewall".into();
+    cfg.console_page_base = cfg.firewall_url.clone();
     app.contracts
         .identities
         .set(Identities::of(&[("a", "10.0.0.9", "Ada"), ("b", "10.0.0.8", "Bo")]));

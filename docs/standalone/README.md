@@ -11,6 +11,7 @@ yourself: `sudo usermod -aG docker $USER`, then log in again. Host and remote mo
 | [quickstart-same-machine.md](quickstart-same-machine.md) | An OpenClaw you already run, with the firewall in a container on the same machine (`controlclaw up --here`). The shortest way for an existing OpenClaw. |
 | [quickstart-existing.md](quickstart-existing.md) | One firewall on its own machine in your network (`controlclaw install --listen`), and OpenClaw on other machines (`controlclaw connect`, or `controlclaw openclaw install --firewall`). |
 | [quickstart-remote.md](quickstart-remote.md) | A firewall on its own VM, and OpenClaw on another network, over WireGuard. |
+| [quickstart-console.md](quickstart-console.md) | The ControlClaw console itself in a container (`controlclaw console up`), creating the firewall and agents as containers on the same machine: a Linux server, or a Mac with Docker Desktop. |
 | [quickstart-panel.md](quickstart-panel.md) | The panel's first run: the setup token, the password, the model key, the first agent. |
 | [protection.md](protection.md) | What each mode protects, and what it does not. |
 | [brain.md](brain.md) | A brain (GBrain) your agents share: turning it on per agent, read only, the lock, its pages. |

@@ -46,6 +46,9 @@ pub struct Config {
     /// The control plane: intercepted and allowed for a box's own paths (`http::backup`), passed
     /// through by SNI for a box the firewall has not seen trust its CA yet (`cp_inspect`).
     pub control_plane_host: Option<String>,
+    /// The private control plane (`MITM_CONTROL_PLANE_ADDR`, `MITM_CONTROL_PLANE_CA`): its relay's
+    /// address and CA, when every check in `net::private_cp` passed. `None` everywhere else.
+    pub control_plane_pin: Option<crate::net::private_cp::ControlPlanePin>,
     /// The backup store: the bucket's virtual-hosted name, or (with `backup_bucket`) a path-style
     /// store's own host.
     pub backup_host: Option<String>,
@@ -136,6 +139,11 @@ impl Config {
                 .unwrap_or("unknown")
                 .to_owned(),
             control_plane_host: host("MITM_CONTROL_PLANE_HOST"),
+            control_plane_pin: crate::net::private_cp::from_settings(
+                get("MITM_CONTROL_PLANE_ADDR"),
+                get("MITM_CONTROL_PLANE_CA"),
+                host("MITM_CONTROL_PLANE_HOST").as_deref(),
+            ),
             backup_host: host("MITM_BACKUP_HOST"),
             backup_bucket: Some(get("MITM_BACKUP_BUCKET").trim().to_owned()).filter(|b| !b.is_empty()),
             org_path: if get("MITM_ORG_PATH").is_empty() {

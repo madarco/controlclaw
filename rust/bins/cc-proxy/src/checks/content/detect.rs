@@ -444,7 +444,7 @@ mod tests {
         );
         assert!(detect(Detector::Card, "card 4111 1111 1111 1111 exp"));
         assert!(!detect(Detector::Card, "order 4111 1111 1111 1112"), "Luhn");
-        assert!(!detect(Detector::Card, "call +39 333 123 4567"), "a phone number");
+        assert!(!detect(Detector::Card, "call +44 7700 900456"), "a phone number");
         let five: Vec<String> = (0..5).map(|i| format!("p{i}@example.com")).collect();
         assert!(detect(Detector::Emails, &five.join(" ")));
         assert!(!detect(Detector::Emails, &five[..4].join(" ")));

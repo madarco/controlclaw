@@ -32,6 +32,7 @@ pub fn app(dir: &std::path::Path) -> Arc<App> {
             box_id: "fw1".into(),
             proxy_config_dir: dir.join("run"),
             firewall_url: String::new(),
+            console_page_base: String::new(),
             ingress_port: 0,
             ingress_bind: "127.0.0.1".into(),
             firewall_poll_ms: 50,

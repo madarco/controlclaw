@@ -252,6 +252,10 @@ pub struct AgentIdentity {
     /// The agent's pages for people (`<handle>.<domain>`).
     #[serde(default)]
     pub access_hostname: Option<String>,
+    /// An agent in Docker named under `.localhost` or `.internal`: its own address, which the firewall
+    /// dials on 443 with `hostname` as the TLS name (only on the box container image).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_ip: Option<String>,
     pub status: String,
     /// `openclaw` or `gbrain`.
     pub role: String,

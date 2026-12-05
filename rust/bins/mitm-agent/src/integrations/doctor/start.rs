@@ -188,7 +188,7 @@ impl DoctorStart {
 
     /// `consoleDoctorFirewallUrl`: the console route that opens this page.
     fn doctor_url(&self) -> Option<String> {
-        let f = &self.app.config.firewall_url;
+        let f = &self.app.config.console_page_base;
         if !f.starts_with("http") {
             return None;
         }

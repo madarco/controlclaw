@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CONTAINER_SENT_VIA, containerCode } from "../../lib/container-code";
 
 /**
  * One change to rules the firewall keeps (email rules, content rules): propose it, wait for the
@@ -53,6 +54,24 @@ export function useRulesChange<C, S>({
         continue;
       }
       if (result.status === "awaiting_code") {
+        // A container firewall on this console's Docker answered its code: confirm with it now.
+        const auto = containerCode(result.sentVia);
+        // A container firewall's change is never shown with its code. Once it was tried here and is
+        // still waiting, it ends with an error rather than as a code form.
+        if (auto && originalId) {
+          setPending(null);
+          throw new Error("Your firewall didn’t apply this change. Try again.");
+        }
+        if (auto) {
+          setPending({ changeId, status: CONTAINER_SENT_VIA, sentVia: CONTAINER_SENT_VIA });
+          // Its own failure clears the panel: the change waits on the firewall until it expires, and
+          // a new change can be started at once.
+          const confirmed = await rpc.confirm({ changeId, code: auto }).catch((error: unknown) => {
+            setPending(null);
+            throw new Error("Your firewall didn’t apply this change. Try again.", { cause: error });
+          });
+          return settle(confirmed.changeId, changeId);
+        }
         setPending({ changeId, status: result.status, sentVia: result.sentVia });
         return;
       }
@@ -115,8 +134,21 @@ export function useRulesChange<C, S>({
     }
   }
 
-  /** A change that was started elsewhere (a template's step) and waits for its code here. */
-  const adopt = (p: RulesPending) => setPending((cur) => cur ?? p);
+  /**
+   * A change that was started elsewhere (a template's step) and waits for its code here. A container
+   * firewall's change is confirmed at once instead, never shown with its code.
+   */
+  const adopt = (p: RulesPending) => {
+    if (!containerCode(p.sentVia)) {
+      setPending((cur) => cur ?? p);
+      return;
+    }
+    if (pending) return;
+    setBusy(true);
+    void settle(p.changeId)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn’t confirm this change. Try again."))
+      .finally(() => setBusy(false));
+  };
 
   return { pending, code, setCode, busy, error, setError, notice, setNotice, send, confirm, adopt };
 }

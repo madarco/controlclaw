@@ -19,7 +19,24 @@ fn fail(stderr: &str) -> Output {
 }
 
 fn ts(r: &RecordingRunner) -> Tailscale {
-    Tailscale::new(Arc::new(r.clone())).with_settle_delay(Duration::from_millis(1))
+    // Serve allowed, as on a box the console asked; `serve_is_refused_where_it_is_not_on` checks the other way.
+    Tailscale::new(Arc::new(r.clone()))
+        .with_settle_delay(Duration::from_millis(1))
+        .with_serve_allowed(true)
+}
+
+#[tokio::test]
+async fn serve_is_refused_where_it_is_not_on() {
+    let r = RecordingRunner::new();
+    let t = Tailscale::new(Arc::new(r.clone()))
+        .with_settle_delay(Duration::from_millis(1))
+        .with_serve_allowed(false);
+    match t.apply_with("tskey-auth-k1-S", false, "ada", true, None, None).await {
+        Err(TsError::Failed(why)) => assert!(why.contains("not on for this agent"), "{why}"),
+        _ => panic!("a Serve join must be refused where Serve is not on"),
+    }
+    // Nothing ran: the key never reached the helper.
+    assert!(r.calls().is_empty());
 }
 
 #[test]
@@ -110,4 +127,80 @@ async fn refusals_unsupported_and_waiting() {
         .filter(|c| c.args.get(2).map(String::as_str) == Some("status"))
         .count();
     assert_eq!(statuses, 10);
+}
+
+const SERVING: &str = r#"{"TCP":{"443":{"HTTPS":true}},"Web":{"ada.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8445"}}}}}"#;
+
+#[tokio::test]
+async fn a_serve_join_asks_the_helper_for_serve_and_keeps_the_tailnet_name() {
+    let dir = std::env::temp_dir().join(format!("cc-ts-serve-{}", std::process::id()));
+    let r = RecordingRunner::new();
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "up"], ok(""));
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "status"], ok(JOINED));
+    r.answer(
+        &["sudo", "-n", "/usr/local/bin/cc-tailscale", "serve-status"],
+        ok(SERVING),
+    );
+    let t = ts(&r).with_state_dir(dir.clone());
+    let out = t
+        .apply_with(
+            "tskey-auth-k1-SECRET",
+            false,
+            "ada",
+            true,
+            Some("https://controlclaw.tail1234.ts.net"),
+            Some("https://fw.tail1234.ts.net"),
+        )
+        .await
+        .ok()
+        .expect("apply");
+    assert_eq!(out["serve"], true);
+    let up = r
+        .calls()
+        .into_iter()
+        .find(|c| c.args.contains(&"up".to_string()))
+        .expect("up");
+    assert_eq!(up.program, "sudo");
+    assert_eq!(
+        &up.args[..],
+        &["-n", "/usr/local/bin/cc-tailscale", "up", "ada", "ssh0", "serve"]
+    );
+    let kept = crate::boxside::tailnet::load(&dir).expect("kept");
+    assert_eq!(kept.name, "ada.tail1234.ts.net");
+    assert_eq!(
+        kept.console_origin.as_deref(),
+        Some("https://controlclaw.tail1234.ts.net")
+    );
+    assert_eq!(kept.firewall_origin.as_deref(), Some("https://fw.tail1234.ts.net"));
+    // Leaving forgets it.
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "logout"], ok(""));
+    assert!(t.logout().await.is_ok());
+    assert!(crate::boxside::tailnet::load(&dir).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn serve_is_never_with_ssh_and_a_serve_that_does_not_answer_is_said() {
+    let r = RecordingRunner::new();
+    assert!(
+        ts(&r)
+            .apply_with("tskey-auth-k1-S", true, "ada", true, None, None)
+            .await
+            .is_err()
+    );
+    assert!(r.calls().is_empty());
+    let dir = std::env::temp_dir().join(format!("cc-ts-noserve-{}", std::process::id()));
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "up"], ok(""));
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "status"], ok(JOINED));
+    r.answer(&["sudo", "-n", "/usr/local/bin/cc-tailscale", "serve-status"], ok("{}"));
+    let out = ts(&r)
+        .with_state_dir(dir.clone())
+        .apply_with("tskey-auth-k1-S", false, "ada", true, None, None)
+        .await
+        .ok()
+        .expect("apply");
+    assert_eq!(out["serve"], false);
+    assert!(crate::boxside::tailnet::load(&dir).is_none());
+    assert!(serve_answers(SERVING));
+    assert!(!serve_answers(r#"{"TCP":{"443":{"HTTPS":false}}}"#));
 }

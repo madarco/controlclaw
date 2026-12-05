@@ -33,6 +33,10 @@ pub const RECOVERY_SENT_VIA: &str = "recovery-key";
 /// it goes back in process to the local API (`requested_via::hand_code_to_admin`), which confirms
 /// at once and never shows it.
 pub const LOCAL_ADMIN_SENT_VIA: &str = "local-admin";
+/// `sentVia` for a change on the box container image of a self-hosted console: the code goes back
+/// to the console in the answer (`container:123456`), never to a person
+/// (`requested_via::as_container_box`). A confirmed change records `container` alone.
+pub const CONTAINER_SENT_VIA: &str = "container";
 
 /// Confirming with the recovery key (`RecoveryConfirm`), provided by the backups (C5).
 pub trait RecoveryConfirm: Send + Sync {
@@ -163,8 +167,9 @@ impl Consent {
         let via = super::requested_via::current();
         let expires_at = (self.now)() + CODE_TTL_MS;
         // The signed-in admin of a standalone firewall: the control plane is this process, so the
-        // code goes back to it (plan §3). Held and checked like any other code.
-        if super::requested_via::hand_code_to_admin(&code) {
+        // code goes back to it (plan §3). The console of a container box: it holds the Docker
+        // socket, so it is root here already. Held and checked like any other code.
+        if let Some(handed) = super::requested_via::hand_code_back(&code) {
             self.replace(
                 &slot,
                 Pending {
@@ -173,14 +178,22 @@ impl Consent {
                     code_hash: sha256_hex(&code),
                     attempts_left: CODE_ATTEMPTS,
                     expires_at,
-                    sent_via: LOCAL_ADMIN_SENT_VIA.into(),
+                    sent_via: handed.into(),
                     subject: req.agent_name,
                     summary: req.summary,
                     nonce: None,
                 },
             );
+            // The admin's API reads the code from its scope. A container box's console reads it
+            // from the answer, as the dev route's (`container:123456`); the change itself records
+            // `container`, so a confirmed change never carries the code.
+            let answered = if handed == CONTAINER_SENT_VIA {
+                format!("{CONTAINER_SENT_VIA}:{code}")
+            } else {
+                handed.to_string()
+            };
             return CodeSent::Sent {
-                sent_via: LOCAL_ADMIN_SENT_VIA.into(),
+                sent_via: answered,
                 expires_at: iso(expires_at),
                 attempts_left: CODE_ATTEMPTS,
                 recovery: None,
@@ -813,6 +826,32 @@ mod tests {
             c.clone().send("test", req(vec![])).await,
             CodeSent::Failed { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_container_box_hands_the_code_to_its_console_and_nobody_is_messaged() {
+        let (_d, c, seen, _) = fixture(200).await;
+        // Approved people on a channel: still nobody is messaged on a container box.
+        let (r, code) =
+            super::super::requested_via::as_container_box(c.clone().send("test", req(vec![route(vec![person("1")])])))
+                .await;
+        let CodeSent::Sent { sent_via, recovery, .. } = r else {
+            panic!("not sent: {r:?}");
+        };
+        assert_eq!(
+            (sent_via.as_str(), code.as_deref(), recovery),
+            ("container:424242", Some("424242"), None)
+        );
+        assert!(seen.lock().expect("seen").is_empty(), "no message went to an agent");
+        // Checked like any other code: a wrong one counts down, the right one confirms.
+        assert!(matches!(
+            c.verify_code("test", "test:org", "chg-1", "000000"),
+            CodeCheck::Wrong { .. }
+        ));
+        let CodeCheck::Ok { sent_via, .. } = c.verify_code("test", "test:org", "chg-1", "424242") else {
+            panic!("not confirmed");
+        };
+        assert_eq!(sent_via, CONTAINER_SENT_VIA, "the confirmed change never carries the code");
     }
 
     #[tokio::test]

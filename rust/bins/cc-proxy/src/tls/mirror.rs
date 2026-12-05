@@ -68,7 +68,12 @@ impl UpstreamTls {
         }
         let roots = X509StoreBuilder::new().ok().map(|mut store| {
             let mut added = 0;
-            for c in native.certs.iter().filter_map(|c| X509::from_der(c).ok()) {
+            // The private control plane's CA is checked apart (`config::connect_private`).
+            let native_certs = native
+                .certs
+                .iter()
+                .filter(|c| !cc_client::private_cp::is_constrained_to(c, cc_client::private_cp::PRIVATE_NAME));
+            for c in native_certs.filter_map(|c| X509::from_der(c).ok()) {
                 if store.add_cert(c).is_ok() {
                     added += 1;
                 }

@@ -161,6 +161,9 @@ impl RecoveryNotices {
                 let CodeSender::Person { kind, id, label } = sender else {
                     continue;
                 };
+                if super::requested_via::handed_back_kind(kind) {
+                    continue;
+                }
                 remember_own(text);
                 let target = AgentTarget::new(&route.vm_id, &route.hostname);
                 let body = json!({"type": kind, "to": id, "text": text});

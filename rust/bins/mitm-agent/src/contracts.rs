@@ -285,6 +285,10 @@ pub const AGENT_PATH_PREFIX: &str = "/__cc/agent";
 pub struct AgentRoute {
     pub host: String,
     pub base: String,
+    /// An agent in Docker: `host` is dialled at this address (its own, on the organization's agents
+    /// network) on 443, its certificate still checked for `host`. Its name may not lead to it: a
+    /// `.localhost` name is the firewall itself, an `.internal` one is not in any DNS.
+    pub dial: Option<std::net::Ipv4Addr>,
 }
 
 impl AgentRoute {
@@ -293,6 +297,15 @@ impl AgentRoute {
         Self {
             base: format!("https://{host}{AGENT_PATH_PREFIX}"),
             host,
+            dial: None,
+        }
+    }
+
+    /// [`Self::https`], dialled at the agent's own private address (an agent in Docker).
+    pub fn https_at(host: String, dial: std::net::Ipv4Addr) -> Self {
+        Self {
+            dial: Some(dial),
+            ..Self::https(host)
         }
     }
 
@@ -302,6 +315,7 @@ impl AgentRoute {
         Self {
             host: addr.ip().to_string(),
             base: format!("http://{addr}"),
+            dial: None,
         }
     }
 }

@@ -1053,6 +1053,9 @@ impl DiskReseal {
                 let CodeSender::Person { kind, id, .. } = sender else {
                     continue;
                 };
+                if super::requested_via::handed_back_kind(kind) {
+                    continue;
+                }
                 remember_own(text);
                 let body = json!({"type": kind, "to": id, "text": text});
                 if self

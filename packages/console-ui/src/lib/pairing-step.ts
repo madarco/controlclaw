@@ -61,7 +61,7 @@ export function startChatHref(start: StartChat): string | null {
   }
 }
 
-/** What the link says: "@marcobot", "Ops agent", "+44 7700 900123". */
+/** What the link says: "@marco_example_bot", "Ops agent", "+44 7700 900123". */
 export function startChatName(start: StartChat): string | null {
   switch (start.type) {
     case "telegram":

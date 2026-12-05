@@ -161,6 +161,8 @@ struct State {
 pub type Control =
     Arc<dyn Fn(String, Option<Vec<(String, String)>>) -> cc_http::BoxFuture<Option<Map<String, Value>>> + Send + Sync>;
 pub type HostFor = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// An agent in Docker: the address it is dialled at, its name kept for TLS (`AgentRoute::dial`).
+pub type DialFor = Arc<dyn Fn(&str) -> Option<std::net::Ipv4Addr> + Send + Sync>;
 pub type AgentBase = Arc<dyn Fn(&str) -> String + Send + Sync>;
 pub type Sign = Arc<dyn Fn(&str, Map<String, Value>) -> Result<String, String> + Send + Sync>;
 
@@ -170,6 +172,8 @@ pub struct PhoneStreamsOptions {
     pub sign: Sign,
     /// Where this firewall has the agent on record; the stream goes there, as its token says.
     pub host_for: HostFor,
+    /// Where an agent in Docker is dialled (its own address on the agents network), else its name.
+    pub dial_for: Option<DialFor>,
     pub media_dir: std::path::PathBuf,
     pub control: Control,
     pub log_path: Option<std::path::PathBuf>,
@@ -1093,6 +1097,7 @@ impl PhoneStreams {
         };
         // Where this firewall has the agent on record: an agent it does not know gets no stream.
         let host = (self.opts.host_for)(&vm_id).ok_or("agent_connect")?;
+        let dial = self.opts.dial_for.as_ref().and_then(|f| f(&vm_id));
         let base = self
             .opts
             .agent_base
@@ -1135,9 +1140,12 @@ impl PhoneStreams {
                 .to_string();
             let tls = uri.scheme_str() == Some("wss");
             let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
-            let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
-                .await
-                .map_err(|_| "agent unavailable".to_string())?;
+            // An agent in Docker: its own address, its name still the TLS name and the one checked.
+            let tcp = match dial.filter(|_| self.opts.agent_base.is_none()) {
+                Some(ip) => tokio::net::TcpStream::connect((ip, port)).await,
+                None => tokio::net::TcpStream::connect((host.as_str(), port)).await,
+            }
+            .map_err(|_| "agent unavailable".to_string())?;
             let stream: AgentIo = if tls {
                 let name = rustls::pki_types::ServerName::try_from(host.clone())
                     .map_err(|_| "agent unavailable".to_string())?;
@@ -1305,14 +1313,17 @@ where
     )
 }
 
-/// The Mozilla roots, and whatever NODE_EXTRA_CA_CERTS adds, as the firewall's other calls to agents.
+/// The Mozilla roots, and whatever NODE_EXTRA_CA_CERTS adds, as the firewall's other calls to agents,
+/// and a console with nothing public's pages CA (its agents' `.localhost` names; `cc_client::private_cp`).
 fn tls_config() -> Arc<rustls::ClientConfig> {
     static CONFIG: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if let Ok(path) = std::env::var("NODE_EXTRA_CA_CERTS")
-            && let Ok(pem) = std::fs::read(&path)
-        {
+        let extra = std::env::var("NODE_EXTRA_CA_CERTS")
+            .ok()
+            .and_then(|p| std::fs::read(p).ok());
+        let pages = cc_client::private_cp::ca_from_env_for("CC_AGENT_PAGES_CA", cc_client::private_cp::PAGES_NAME);
+        for pem in [extra, pages].into_iter().flatten() {
             for cert in rustls_pemfile::certs(&mut pem.as_slice()).flatten() {
                 let _ = roots.add(cert);
             }

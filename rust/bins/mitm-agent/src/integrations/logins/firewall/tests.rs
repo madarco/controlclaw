@@ -29,6 +29,7 @@ fn rig_with(agents: &[(&str, &str)], console: &str, runner: Option<cc_proc::Reco
     let mut app = testing::app(dir.path());
     let a = Arc::get_mut(&mut app).expect("fresh");
     a.config.firewall_url = console.into();
+    a.config.console_page_base = a.config.firewall_url.clone();
     if let Some(r) = runner {
         a.runner = Arc::new(r);
     }

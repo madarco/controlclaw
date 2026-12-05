@@ -74,13 +74,39 @@ pub type CommandHandler = Arc<dyn Fn(Map<String, Value>) -> BoxFuture<CommandOut
 /// panics is a failed command and not a dead caller. The control channel and a standalone
 /// firewall's local API both run commands through this.
 pub async fn run(handler: CommandHandler, action: &str, payload: Map<String, Value>) -> CommandOutcome {
+    run_on(handler, action, payload, container_box()).await
+}
+
+/// Whether this firewall is the box container image of a self-hosted console: its own marker
+/// (`/etc/controlclaw/base-image` says `IMAGE=container`), read once, never a setting or a command.
+fn container_box() -> bool {
+    static CONTAINER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CONTAINER.get_or_init(|| {
+        let yes = cc_client::private_cp::is_container_box();
+        if yes {
+            tracing::warn!(
+                "[mitm-agent] box container image: a confirmation code goes back to the console that holds this box's Docker, never to a person"
+            );
+        }
+        yes
+    })
+}
+
+/// [`run`], with whether this is a container box given. On one, the command runs in the container
+/// scope: a change that needs a code is held for it as usual, and `Consent::send` answers the code
+/// in `sentVia` (`container:123456`) for the console to confirm with, never sending it to anyone.
+async fn run_on(handler: CommandHandler, action: &str, payload: Map<String, Value>, container: bool) -> CommandOutcome {
     crate::core::adopted::note_command();
     remember(&payload);
     let via = crate::core::requested_via::from_payload(&payload);
-    outcome(
-        action,
-        tokio::spawn(crate::core::requested_via::scope(via, handler(payload))).await,
-    )
+    let task = crate::core::requested_via::scope(via, handler(payload));
+    if !container {
+        return outcome(action, tokio::spawn(task).await);
+    }
+    match tokio::spawn(crate::core::requested_via::as_container_box(task)).await {
+        Ok((o, _code)) => o,
+        Err(e) => outcome(action, Err(e)),
+    }
 }
 
 /// [`run`] for a standalone firewall's signed-in admin (`cc-local`'s API): no code goes to anyone;
@@ -198,5 +224,52 @@ impl Commands {
         let mut a: Vec<String> = self.handlers.keys().cloned().collect();
         a.sort();
         a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A handler that reports whether it ran in the container scope, and the `sentVia` a module's
+    /// code would get there.
+    fn probe() -> CommandHandler {
+        Arc::new(|_p| {
+            Box::pin(async move {
+                let mut d = Map::new();
+                d.insert("container".into(), json!(crate::core::requested_via::container_box()));
+                d.insert("handed".into(), json!(crate::core::requested_via::hand_code_back("424242")));
+                d.insert("via".into(), json!(crate::core::requested_via::current()));
+                CommandOutcome { ok: true, status: "awaiting_code".into(), message: None, data: Some(d) }
+            })
+        })
+    }
+
+    #[tokio::test]
+    async fn a_container_box_runs_commands_in_its_scope() {
+        let mut p = Map::new();
+        p.insert("requestedVia".into(), json!({"kind": "mcp", "client": "x"}));
+        let d = run_on(probe(), "rules.propose", p, true).await.data.expect("data");
+        assert_eq!(d.get("container"), Some(&json!(true)));
+        assert_eq!(d.get("handed"), Some(&json!("container")));
+        assert_eq!(d.get("via"), Some(&json!("x")), "an MCP app is still named");
+    }
+
+    #[tokio::test]
+    async fn any_other_firewall_sends_codes_to_people() {
+        let d = run_on(probe(), "rules.propose", Map::new(), false).await.data.expect("data");
+        assert_eq!(d.get("container"), Some(&json!(false)));
+        assert_eq!(d.get("handed"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn the_marker_is_read_from_the_box_only() {
+        let d = tempfile::tempdir().expect("dir");
+        let f = d.path().join("base-image");
+        std::fs::write(&f, "ANSIBLE_COMMIT=abc\nBUILT_AT=now\n").expect("write");
+        assert!(!cc_client::private_cp::is_container_box_at(&f), "a cloud VM's marker");
+        std::fs::write(&f, "RELEASE=1.58.0\nIMAGE=container\n").expect("write");
+        assert!(cc_client::private_cp::is_container_box_at(&f));
     }
 }

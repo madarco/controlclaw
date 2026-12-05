@@ -2329,7 +2329,7 @@ mod tests {
 
     #[tokio::test]
     async fn remove_patches_null_never_installs_and_forgets_the_approved() {
-        let t = setup(None, |_| Some(cc_proc::ok("Approved telegram sender 8734062810.\n")));
+        let t = setup(None, |_| Some(cc_proc::ok("Approved telegram sender 1234567891.\n")));
         t.svc.approve_pairing("telegram", "K7PQ2XZ9").await.expect("ok");
         assert_eq!(t.svc.approved().await.len(), 1);
         t.svc
@@ -2377,16 +2377,16 @@ mod tests {
     async fn approve_runs_the_cli_records_the_sender_and_is_idempotent_on_the_code() {
         let t = setup(None, |c| {
             Some(if c.args[1] == "approve" {
-                cc_proc::ok("\x1b[32mApproved telegram sender 8734062810.\x1b[0m\n")
+                cc_proc::ok("\x1b[32mApproved telegram sender 1234567891.\x1b[0m\n")
             } else {
                 cc_proc::ok("{\"requests\":[]}")
             })
         });
         let r = t.svc.approve_pairing("telegram", "K7PQ2XZ9").await.expect("ok");
-        assert_eq!(r, json!({ "ok": true, "senderId": "8734062810" }));
+        assert_eq!(r, json!({ "ok": true, "senderId": "1234567891" }));
         let saved: Value =
             serde_json::from_str(&std::fs::read_to_string(t.dir.path().join("channels.json")).expect("f")).expect("j");
-        assert_eq!(saved["approved"][0]["senderId"], "8734062810");
+        assert_eq!(saved["approved"][0]["senderId"], "1234567891");
         assert_eq!(saved["approved"][0]["code"], "K7PQ2XZ9");
         let calls = args(&t).len();
         let again = t.svc.approve_pairing("telegram", "K7PQ2XZ9").await.expect("ok");

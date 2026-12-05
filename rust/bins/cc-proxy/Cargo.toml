@@ -27,6 +27,8 @@ path = "src/main.rs"
 [dependencies]
 mimalloc.workspace = true
 cc-contracts = { workspace = true }
+# The private control plane's CA check and the box container gate (net::private_cp).
+cc-client = { workspace = true }
 tokio = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }

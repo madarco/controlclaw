@@ -42,6 +42,16 @@ pub async fn handle(app: &App, access: &Arc<Access>, req: Req) -> Resp {
             if access.state.set_firewall_origin(&origin).is_err() {
                 return internal_error();
             }
+            // Remote access: where the firewall and the console are on the tailnet now (a rename,
+            // or a firewall that joined after this agent).
+            let tailnet = |k: &str| body.get(k).and_then(Value::as_str);
+            if let Err(e) = super::tailnet::refresh(
+                &app.config.state_dir,
+                tailnet("firewallTailnetOrigin"),
+                tailnet("consoleTailnetOrigin"),
+            ) {
+                tracing::warn!("[access] could not keep the tailnet origins: {e}");
+            }
             tracing::info!("[access] the firewall for Opens is {origin}");
             json(200, &j!({"ok": true, "firewallOrigin": origin}))
         }

@@ -364,7 +364,15 @@ impl BoxSteps {
 
 /// The chain a browser sees: the public roots plus the firewall's CA when there is one.
 pub fn own_certificate_tls(system_ca: &Path) -> Option<tokio_rustls::TlsConnector> {
-    tls_trusting(&std::fs::read(system_ca).unwrap_or_default())
+    let mut pem = std::fs::read(system_ca).unwrap_or_default();
+    // A box of a console with nothing public serves its `.localhost` name with a certificate from the
+    // console's pages CA (`cc_client::private_cp`: the container image only, a CA for `localhost` alone).
+    if let Some(pages) = cc_client::private_cp::ca_from_env_for("CC_AGENT_PAGES_CA", cc_client::private_cp::PAGES_NAME)
+    {
+        pem.push(b'\n');
+        pem.extend(pages);
+    }
+    tls_trusting(&pem)
 }
 
 /// The public roots plus the certificates in `extra_pem`.

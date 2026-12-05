@@ -5,6 +5,7 @@ import { ExternalLink, Loader2, ShieldAlert } from "lucide-react";
 import { ChangeList, Disclosure } from "../../kit/console-ui";
 import type { ConnectorChangeView, ConnectorConnectionView, ConnectorFirewallView } from "../../lib/connectors-schema";
 import { RelativeTime } from "../../kit/RelativeTime";
+import { codeViaLabel } from "../../lib/container-code";
 
 /** Pieces the Integrations page and an agent's Integrations tab draw the same way. */
 
@@ -50,7 +51,7 @@ export function ChangeHistory({ recent, testId = "connectors-history" }: { recen
           meta: (
             <>
               {STATUS_LABEL[c.status]}
-              {c.status === "applied" ? (c.tofu ? " · first use" : c.sentVia ? ` · code via ${c.sentVia.split(":")[0]}` : "") : ""} ·{" "}
+              {c.status === "applied" ? (c.tofu ? " · first use" : codeViaLabel(c.sentVia)) : ""} ·{" "}
               <RelativeTime date={c.createdAt} />
             </>
           ),

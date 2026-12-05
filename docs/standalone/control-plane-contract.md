@@ -125,7 +125,13 @@ The firewall beats every 5 s (`FIREWALL_POLL_MS`), and again as soon as a comman
 ### GET /identities
 
 - **Response** (`IdentitiesReply`):
-  `{identities: [{vm_id, private_ip, name, hostname, access_hostname, status, role, agent_addr?}]}`.
+  `{identities: [{vm_id, private_ip, name, hostname, access_hostname, status, role, agent_addr?, dial_ip?}]}`.
+  - `dial_ip`: the SaaS sends it for an agent in Docker named under `.localhost` or `.internal`, equal
+    to its `private_ip`: the firewall dials that address on 443 and keeps `hostname` as the TLS name
+    and the name its certificate is checked against. A name like that leads the firewall to itself
+    or nowhere. Used only when it equals `private_ip`, is a private IPv4 address, and the firewall
+    runs from the box container image (`/etc/controlclaw/base-image`); ignored everywhere else.
+    `cc-local` never sends it. Case: `rust/conformance/cases/cp/identities-docker.yaml`.
   - `agent_addr`: `ip:port` where the firewall calls the agent's vm-agent, from pairing
     (`agent_listen`), else `<private_ip>:3100`. The SaaS sends it only for an adopted agent; for a
     created one the firewall uses `hostname`.

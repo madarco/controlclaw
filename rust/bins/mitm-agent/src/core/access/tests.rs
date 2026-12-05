@@ -359,6 +359,18 @@ async fn routes_origins_and_the_free_window() {
         telegram: None,
     }];
     assert!(w.access.free_window());
+    // A container firewall's route to its console is nobody either: a new browser is enrolled.
+    *w.routes.lock().expect("lock") = vec![CodeRoute {
+        vm_id: "container".into(),
+        hostname: "container".into(),
+        senders: vec![CodeSender::Person {
+            kind: "container".into(),
+            id: "console".into(),
+            label: Some("this console".into()),
+        }],
+        telegram: None,
+    }];
+    assert!(w.access.free_window());
     // A malformed request is refused bare.
     let r = w
         .access
@@ -804,4 +816,47 @@ async fn a_local_brain_link_enrolls_only_for_this_firewall() {
         let box_open = w.intent_with(json!({"vmId": "vm-1", "next": next}), &w.cp, 60);
         assert!(w.access.verify_intent(&box_open).await.is_none(), "{next}: no box Open");
     }
+}
+
+#[tokio::test]
+async fn an_agents_tailnet_name_opens_it_and_the_redirect_goes_back_there() {
+    let (_d, w) = world().await;
+    // No tailnet yet: the ts.net origin is nobody's.
+    let i = w.intent(json!({}));
+    let r = w
+        .post(
+            OPEN_PATH,
+            &[("intent", &i), ("c", &binding())],
+            Some("https://support.tail1.ts.net"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, 403);
+    // Remote access: vm-1 serves its pages at its tailnet name; a name pinned to an agent never moves.
+    w.access.set_tailnet(Arc::new(|| {
+        (
+            Some("fw.tail1.ts.net".into()),
+            vec![
+                ("vm-1".into(), "support.tail1.ts.net".into()),
+                ("vm-2".into(), "support.ccl.bot".into()),
+            ],
+        )
+    }));
+    let i = w.intent(json!({}));
+    let r = w
+        .post(
+            OPEN_PATH,
+            &[("intent", &i), ("c", &binding())],
+            Some("https://support.tail1.ts.net"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, 303);
+    let loc = r.location.clone().expect("location");
+    assert!(loc.starts_with("https://support.tail1.ts.net/__cc/login#t="), "{loc}");
+    assert_eq!(w.verify_ticket(&frag(&r)["t"])["vmId"], "vm-1");
+    // The pinned name still answers for vm-1, never for vm-2's claim of it.
+    let i = w.intent(json!({}));
+    let r = w.open(&i, None).await;
+    assert!(r.location.clone().expect("loc").starts_with("https://support.ccl.bot/"));
 }

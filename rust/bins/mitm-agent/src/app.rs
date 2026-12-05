@@ -74,6 +74,10 @@ pub struct Config {
     pub box_id: String,
     pub proxy_config_dir: PathBuf,
     pub firewall_url: String,
+    /// Where the console's pages are for a person's browser, for links only ("Back to console",
+    /// a login's link, OAuth's return): `CONSOLE_BROWSER_ORIGIN` when it is an http(s) origin (a
+    /// console with nothing public, whose boxes call it on a private name), else `firewall_url`.
+    pub console_page_base: String,
     pub ingress_port: u16,
     pub ingress_bind: String,
     pub firewall_poll_ms: u64,
@@ -105,6 +109,11 @@ impl Config {
             box_id: named("BOX_ID", "firewall"),
             proxy_config_dir: env_or("PROXY_CONFIG_DIR", "/run/mitm/config").into(),
             firewall_url: env_or("FIREWALL_URL", ""),
+            console_page_base: console_page_base(
+                &env_or("CONSOLE_BROWSER_ORIGIN", ""),
+                &env_or("FIREWALL_URL", ""),
+                cc_client::private_cp::is_container_box(),
+            ),
             ingress_port: env_num("INGRESS_PORT", 8790),
             ingress_bind: env_or("INGRESS_BIND", "127.0.0.1"),
             firewall_poll_ms: env_num("FIREWALL_POLL_MS", 5000),
@@ -163,5 +172,38 @@ mod listen_tests {
         assert_eq!(listen_address(Mode::Standalone, ""), "127.0.0.1");
         assert_eq!(listen_address(Mode::Standalone, " 10.0.0.2 "), "10.0.0.2");
         assert_eq!(listen_address(Mode::Saas, "127.0.0.1"), "127.0.0.1");
+    }
+}
+
+/// `CONSOLE_BROWSER_ORIGIN` when it is an http(s) origin and this box is the box container image
+/// (`cc_client::private_cp`: a console with nothing public), else the firewall's console URL.
+pub fn console_page_base(browser: &str, firewall_url: &str, container: bool) -> String {
+    if !container {
+        return firewall_url.to_owned();
+    }
+    url::Url::parse(browser.trim())
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.origin().is_tuple())
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_else(|| firewall_url.to_owned())
+}
+
+#[cfg(test)]
+mod console_page_base_tests {
+    #[test]
+    fn the_browsers_origin_wins_for_links() {
+        let cp = "https://console.controlclaw.internal/api/vm-agent/firewall";
+        assert_eq!(
+            super::console_page_base("http://localhost:3000", cp, true),
+            "http://localhost:3000"
+        );
+        assert_eq!(
+            super::console_page_base("http://localhost:3000/x", cp, true),
+            "http://localhost:3000"
+        );
+        assert_eq!(super::console_page_base("", cp, true), cp);
+        assert_eq!(super::console_page_base("javascript:alert(1)", cp, true), cp);
+        // Not the box container image (a cloud firewall): the setting is not read at all.
+        assert_eq!(super::console_page_base("http://localhost:3000", cp, false), cp);
     }
 }

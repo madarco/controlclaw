@@ -303,7 +303,7 @@ fn bot() -> Value {
 }
 
 fn add(change: &str, conn: &str, agent: Option<Value>) -> Map<String, Value> {
-    let mut p = json!({"changeId": change, "kind": "add", "connectionId": conn, "type": "telegram", "hint": "…abcd", "label": "@marcobot", "secret": {"botToken": "123456:AAtoken"}});
+    let mut p = json!({"changeId": change, "kind": "add", "connectionId": conn, "type": "telegram", "hint": "…abcd", "label": "@marco_example_bot", "secret": {"botToken": "123456:AAtoken"}});
     if let Some(a) = agent {
         p["agent"] = a;
     }
@@ -323,11 +323,11 @@ async fn the_main_flow() {
 
     // assign puts it on an agent
     let r = fw
-        .propose(m(json!({"changeId": "c2", "kind": "assign", "connectionId": "conn-1", "type": "telegram", "label": "@marcobot", "agent": bot()})))
+        .propose(m(json!({"changeId": "c2", "kind": "assign", "connectionId": "conn-1", "type": "telegram", "label": "@marco_example_bot", "agent": bot()})))
         .await
         .unwrap();
     assert_eq!(r.status, "applied");
-    assert_eq!(data(&r)["summary"], json!("Enable Telegram @marcobot on marcobot"));
+    assert_eq!(data(&r)["summary"], json!("Enable Telegram @marco_example_bot on marcobot"));
     let c = w.agent.calls();
     assert_eq!(c[0].path, "/channels/apply");
     assert_eq!(
@@ -383,7 +383,7 @@ async fn the_main_flow() {
     assert_eq!(w.agent.calls()[0].body["secrets"]["botToken"], json!("123456:BBnew"));
 
     // moving a connection removes it on the old box before applying it on the new one
-    fw.propose(m(json!({"changeId": "c5", "kind": "assign", "connectionId": "conn-1", "type": "telegram", "label": "@marcobot", "from": {"vmId": "vm1"}, "agent": {"vmId": "vm2", "name": "second", "hostname": "second.vm.example"}})))
+    fw.propose(m(json!({"changeId": "c5", "kind": "assign", "connectionId": "conn-1", "type": "telegram", "label": "@marco_example_bot", "from": {"vmId": "vm1"}, "agent": {"vmId": "vm2", "name": "second", "hostname": "second.vm.example"}})))
         .await
         .unwrap();
     w.agent.clear();
@@ -1227,4 +1227,21 @@ async fn the_channel_writer_slot_writes_like_the_channels_module() {
             .await
             .is_err()
     );
+}
+
+/// A firewall that is a container on its console's Docker: the first connection is not taken on
+/// first use either. It waits for a code, which goes back to the console (`requested_via`).
+#[tokio::test]
+async fn a_container_box_has_no_first_use() {
+    let w = World::new();
+    let fw = w.make(false);
+    let (r, _) = crate::core::requested_via::as_container_box(fw.propose(add("c1", "conn-1", None))).await;
+    let r = r.unwrap();
+    assert_eq!(r.status, "awaiting_code", "{r:?}");
+    assert_ne!(data(&r)["tofu"], json!(true));
+    // Outside that scope (any other firewall), the same change is first use, as before.
+    let w = World::new();
+    let fw = w.make(false);
+    let r = fw.propose(add("c1", "conn-1", None)).await.unwrap();
+    assert_eq!(data(&r)["tofu"], json!(true));
 }

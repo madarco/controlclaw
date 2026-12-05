@@ -125,6 +125,7 @@ async fn fixture(carrier: &[&str]) -> F {
         binding: Arc::new(move || b.lock().unwrap().clone().map(Binding)),
         sign: Arc::new(|_, _| Ok(String::new())),
         host_for: Arc::new(|_| Some("agent.example".into())),
+        dial_for: None,
         media_dir: dir.path().to_path_buf(),
         control: Arc::new(move |sid, fields| {
             let (e, l, states) = (e.clone(), l.clone(), states.clone());

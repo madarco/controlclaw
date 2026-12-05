@@ -9,6 +9,7 @@ import type { AgentChannelType } from "../../lib/channel-states";
 import { RelativeTime } from "../../kit/RelativeTime";
 import { channelName, type AgentChannelChangeView, type ConnectionView, type LiveChannelStatus } from "../../lib/channels-schema";
 import { boxErrorMessage } from "../../lib/box-error";
+import { codeViaLabel } from "../../lib/container-code";
 
 /** Pieces both the organization page and an agent's Channels page draw the same way. */
 
@@ -117,7 +118,7 @@ export function ChangeHistory({ recent }: { recent: AgentChannelChangeView[] }) 
               </div>
               <span className="shrink-0 text-xs text-ink-2">
                 {s.label}
-                {c.status === "applied" ? (c.tofu ? " · first use" : c.sentVia ? ` · code via ${c.sentVia.split(":")[0]}` : "") : ""}
+                {c.status === "applied" ? (c.tofu ? " · first use" : codeViaLabel(c.sentVia)) : ""}
               </span>
               <RelativeTime className="shrink-0 text-xs text-ink-2" date={c.createdAt} />
             </li>

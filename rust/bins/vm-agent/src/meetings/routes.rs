@@ -318,10 +318,10 @@ async fn handle(ctx: &Context, req: Req) -> Resp {
     }
     let Some(service) = service else { return unavailable() };
     // Every box is one site with its neighbours: same origin only, no top-level navigation.
-    let own = access.as_ref().and_then(|a| a.allowed_origins().0);
+    let own = access.as_ref().map(|a| a.own_origins()).unwrap_or_default();
     let facts = cc_origin::agent_request_facts(parts.method.as_str(), &parts.headers, None);
     let policy = cc_origin::OriginPolicy {
-        allowed: vec![own],
+        allowed: own,
         allow_top_level_navigation: false,
         ..Default::default()
     };

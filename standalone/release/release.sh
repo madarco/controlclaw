@@ -18,6 +18,9 @@
 #                                              built twice and compared (rust/scripts/release.sh)
 #   controlclaw-firewall-<version>.oci.tar     the image, both platforms (standalone/docker/build.sh)
 #   controlclaw-firewall-<version>.ids         each platform's image id, for an update to check
+#   controlclaw-console-<version>.oci.tar      the self-hosted console's image, both platforms, only with
+#                                              CC_CONSOLE_IN_RELEASE=1 in release.conf
+#                                              (scripts/console-image/build.sh), and its .ids
 #   files-ui.tar.gz                            the pages a brain serves (controlclaw brain install)
 #   controlclaw-<version>.tgz                  the CLI for npm, with the release URL and key stamped in
 #   controlclaw-install-<version>.tar.gz       install.sh and its lib files, with the same stamps
@@ -106,6 +109,7 @@ Release $VERSION in $OUT. Nothing is published. To publish (host):
   npm publish $OUT/$CC_NPM_NAME-$VERSION.tgz --access public
   skopeo copy --all oci-archive:$OUT/controlclaw-firewall-$VERSION.oci.tar docker://$CC_IMAGE:$VERSION
 EOF
+  [ ! -f "$OUT/controlclaw-console-$VERSION.oci.tar" ] || echo "  skopeo copy --all oci-archive:$OUT/controlclaw-console-$VERSION.oci.tar docker://$CC_CONSOLE_IMAGE:$VERSION"
 }
 if [ "$CHECK" = 1 ]; then
   [ -f "$OUT/SHA256SUMS" ] || { echo "no release in $OUT" >&2; exit 1; }
@@ -151,24 +155,20 @@ mv "$WORK/image/controlclaw-firewall.oci.tar" "$OUT/controlclaw-firewall-$VERSIO
 # Each platform's image id (its config's digest, what `docker image inspect --format {{.Id}}` says,
 # the same before and after a registry): signed with the rest, so an update from the console takes
 # the image it pulled by tag only when its id is this one (packages/cli/src/adopt.ts).
-python3 - "$OUT/controlclaw-firewall-$VERSION.oci.tar" > "$OUT/controlclaw-firewall-$VERSION.ids" <<'PY'
-import json, sys, tarfile
-t = tarfile.open(sys.argv[1])
-blob = lambda d: json.load(t.extractfile("blobs/sha256/" + d.split(":", 1)[1]))
-def walk(manifests):
-    for m in manifests:
-        if m.get("mediaType", "").endswith(("image.index.v1+json", "manifest.list.v2+json")):
-            yield from walk(blob(m["digest"])["manifests"])
-        elif "platform" in m and m["platform"].get("os") == "linux":
-            yield m["platform"]["architecture"], blob(m["digest"])["config"]["digest"]
-top = json.load(t.extractfile("index.json"))["manifests"]
-for arch, cfg in sorted(set(walk(top))):
-    print(f"linux/{arch} {cfg}")
-# Docker's containerd image store names an image by its index instead (copied as it is, by skopeo).
-for m in top:
-    print(f"index {m['digest']}")
-PY
+"$REPO/scripts/console-image/image-ids.py" "$OUT/controlclaw-firewall-$VERSION.oci.tar" > "$OUT/controlclaw-firewall-$VERSION.ids"
 [ -s "$OUT/controlclaw-firewall-$VERSION.ids" ] || { echo "no image ids in the OCI archive" >&2; exit 1; }
+
+# 2b. The self-hosted console's image (docs/standalone/quickstart-console.md), both platforms, from
+# this commit's open source edition; its .ids beside it, signed with the rest. `controlclaw console
+# up` of this version pulls it.
+# Only with CC_CONSOLE_IN_RELEASE=1 (release.conf): not in the release, not built, not signed.
+if [ "${CC_CONSOLE_IN_RELEASE:-0}" = 1 ]; then
+  echo "==> console image"
+  "$REPO/scripts/console-image/build.sh" --ref HEAD --oci "$OUT/controlclaw-console-$VERSION.oci.tar" --version "$VERSION" >/dev/null
+  [ -s "$OUT/controlclaw-console-$VERSION.ids" ] || { echo "no image ids for the console's image" >&2; exit 1; }
+else
+  echo "==> console image: not in this release (CC_CONSOLE_IN_RELEASE=0 in release.conf)"
+fi
 
 # The stamps: the release URL and key, in a copy only. The repo's files keep their defaults.
 stamp_cli() {

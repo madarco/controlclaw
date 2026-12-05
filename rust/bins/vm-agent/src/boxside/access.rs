@@ -527,11 +527,14 @@ impl Access {
         self.origins
             .get_or_init(|| {
                 let box_origin = self.read_key("vm_hostname").map(|h| format!("https://{h}"));
-                let console = self
-                    .read_key("config_api_url")
-                    .and_then(|u| url::Url::parse(&u).ok())
-                    .map(|u| u.origin().ascii_serialization())
-                    .filter(|o| o != "null");
+                // The console in a person's browser: `console_browser_origin` (a console with nothing
+                // public, whose boxes call it back on a private name; the role writes it on the box
+                // container image only), else the origin the box calls back.
+                let console = console_origin(
+                    self.read_key("console_browser_origin"),
+                    self.read_key("config_api_url"),
+                    cc_client::private_cp::is_container_box(),
+                );
                 if box_origin.is_none() {
                     tracing::error!("[access] no vm_hostname in KEYS_DIR: this box cannot recognise its own Origin");
                 }
@@ -540,11 +543,52 @@ impl Access {
             .clone()
     }
 
-    fn own_origins(&self) -> Vec<Option<String>> {
+    /// The box's own origins: its name, its handle's name, and its tailnet name while Tailscale
+    /// Serve answers for its pages there (`tailnet.rs`). Read on each request: a join or a leave
+    /// takes effect at once.
+    pub fn own_origins(&self) -> Vec<Option<String>> {
         vec![
             self.allowed_origins().0,
             self.read_key("access_hostname").map(|h| format!("https://{h}")),
+            self.tailnet().map(|t| t.origin()),
         ]
+    }
+
+    /// The box on the owner's tailnet with Serve, when a Serve join left that.
+    fn tailnet(&self) -> Option<super::tailnet::Tailnet> {
+        super::tailnet::load(&self.app.config.state_dir)
+    }
+
+    /// The console's origin for this request's links: its `ts.net` one when the page was opened at
+    /// the box's own tailnet name and the console said where it is there, else the usual one.
+    pub fn console_origin_now(&self) -> Option<String> {
+        if let Some(t) = self.tailnet()
+            && let Some(c) = t.console_origin.clone()
+            && cc_http::request_hostname().as_deref() == Some(t.name.as_str())
+        {
+            return Some(c);
+        }
+        self.allowed_origins().1
+    }
+
+    /// The firewall's origin for this request: its `ts.net` one when the page was opened at the
+    /// box's own tailnet name and the firewall is on the tailnet, else the one it pushed.
+    fn firewall_origin_now(&self) -> Option<String> {
+        if let Some(t) = self.tailnet()
+            && let Some(f) = t.firewall_origin.clone()
+            && cc_http::request_hostname().as_deref() == Some(t.name.as_str())
+        {
+            return Some(f);
+        }
+        self.state.firewall_origin()
+    }
+
+    /// The host this page was opened at, when it is one of the box's own; else its usual name.
+    pub fn page_host(&self) -> Option<String> {
+        let own = self.own_origins();
+        cc_http::request_hostname()
+            .filter(|h| own.contains(&Some(format!("https://{h}"))))
+            .or_else(|| self.read_key("vm_hostname"))
     }
 
     fn agent_policy(&self) -> OriginPolicy {
@@ -568,6 +612,7 @@ impl Access {
         let mut allowed = self.own_origins();
         allowed.push(box_origin);
         allowed.push(console);
+        allowed.push(self.tailnet().and_then(|t| t.console_origin));
         OriginPolicy {
             allowed,
             allow_top_level_navigation: false,
@@ -592,7 +637,7 @@ impl Access {
 
     /// The box's name and its page in the console, for the shared header (`shellContext`).
     pub fn shell_context(&self) -> ShellContext {
-        let origin = self.allowed_origins().1;
+        let origin = self.console_origin_now();
         let vm_id = self.read_key("vm_id").unwrap_or_default();
         ShellContext {
             hostname: self.read_key("vm_hostname"),
@@ -1411,7 +1456,7 @@ impl Access {
                 if !self.origin_allowed(&parts, &self.exchange_policy(), "/__cc/open/begin") {
                     return json_resp(403, &json!({"error": NOT_OWN_PAGE}), &[]);
                 }
-                let Some(firewall) = self.state.firewall_origin() else {
+                let Some(firewall) = self.firewall_origin_now() else {
                     return json_resp(409, &json!({"error": open_error("no_firewall")}), &[]);
                 };
                 let value = random_b64url(32);
@@ -1422,7 +1467,7 @@ impl Access {
                     &[("set-cookie", bind_cookie(&name, Some(&value)))],
                 )
             }
-            ("GET", "/__cc/enroll") => html(200, self.enroll_page(self.state.firewall_origin().as_deref()), &[]),
+            ("GET", "/__cc/enroll") => html(200, self.enroll_page(self.firewall_origin_now().as_deref()), &[]),
             ("GET", "/__cc/verify") => {
                 if self.origin_allowed(&parts, &self.agent_policy(), "/__cc/verify")
                     && self.sessions.verify_session(cookie.as_deref(), &vm_id)
@@ -1437,7 +1482,7 @@ impl Access {
                     .await
             }
             ("GET", "/__cc/browser") => {
-                let csp = screen_csp(self.read_key("vm_hostname").as_deref());
+                let csp = screen_csp(self.page_host().as_deref());
                 html(
                     200,
                     self.screen_page(cookie.as_deref(), &vm_id),
@@ -1567,3 +1612,49 @@ pub async fn serve_files_asset(name: &str) -> Resp {
 
 #[cfg(test)]
 mod tests;
+
+/// The console's origin in a person's browser: the `console_browser_origin` key (a console with
+/// nothing public, whose boxes call it back on a private name; the role writes it on the box
+/// container image only), read only when this box is that image, else the origin of
+/// `config_api_url`. http and https only.
+pub fn console_origin(browser: Option<String>, config_api_url: Option<String>, container: bool) -> Option<String> {
+    let origin_of = |u: String| {
+        url::Url::parse(&u)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .map(|u| u.origin().ascii_serialization())
+            .filter(|o| o != "null")
+    };
+    browser
+        .filter(|_| container)
+        .and_then(origin_of)
+        .or_else(|| config_api_url.and_then(origin_of))
+}
+
+#[cfg(test)]
+mod console_origin_tests {
+    use super::console_origin;
+
+    #[test]
+    fn the_browsers_origin_only_on_the_container_image() {
+        let cp = || Some("https://console.controlclaw.internal/api/vm-agent/config".to_owned());
+        let browser = || Some("http://localhost:3001".to_owned());
+        assert_eq!(
+            console_origin(browser(), cp(), true).as_deref(),
+            Some("http://localhost:3001")
+        );
+        // Not the box container image (a cloud box): the key is not read.
+        assert_eq!(
+            console_origin(browser(), cp(), false).as_deref(),
+            Some("https://console.controlclaw.internal")
+        );
+        assert_eq!(
+            console_origin(None, cp(), true).as_deref(),
+            Some("https://console.controlclaw.internal")
+        );
+        assert_eq!(
+            console_origin(Some("javascript:x".into()), cp(), true).as_deref(),
+            Some("https://console.controlclaw.internal")
+        );
+    }
+}

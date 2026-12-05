@@ -34,6 +34,7 @@ pub mod setup;
 pub mod shell;
 pub mod ssh;
 pub mod storage;
+pub mod tailnet;
 pub mod tailscale;
 #[cfg(test)]
 pub mod testing;
@@ -280,7 +281,7 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
         let (s1, a7) = (s1.clone(), a7.clone());
         async move { ssh::handle(&a7, &s1, req).await }
     });
-    let ts = Arc::new(tailscale::Tailscale::new(app.runner.clone()));
+    let ts = Arc::new(tailscale::Tailscale::new(app.runner.clone()).with_state_dir(app.config.state_dir.clone()));
     let a8 = app.clone();
     router.prefix(stages::PREFIXED, "/tailscale/", move |req, _| {
         let (ts, a8) = (ts.clone(), a8.clone());

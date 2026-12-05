@@ -591,11 +591,17 @@ impl ChannelsFirewall {
 
     /// `channelsReady`: this firewall's channel store could be read.
     pub fn ready(&self) -> bool {
-        crate::core::requested_via::local_admin()
+        crate::core::requested_via::hands_codes_back()
             || (self.writable && self.readable.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     fn code_routes_of(&self, st: &ChannelStore) -> Result<Vec<Value>, &'static str> {
+        // The console of a container box: one route, the console, whatever the channels say. Here
+        // and not in `code_routes_status` alone: this module's own changes read their routes here,
+        // and must take the code path too, never first use.
+        if crate::core::requested_via::container_box() {
+            return Ok(vec![crate::core::requested_via::container_route()]);
+        }
         if !self.ready() {
             return Err(NO_CHANNELS);
         }

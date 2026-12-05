@@ -223,6 +223,9 @@ pub async fn plain(flow: &Flow, host: &str, port: u16, config: &Config) -> Resul
 /// judge the request, and the dial refuses it (addon.py: `_refuse_non_routable_http` is not strict,
 /// `server_connect` is). Its address is then `None`, which nothing dials.
 async fn resolved(flow: &Flow, name: String, port: u16, config: &Config) -> Result<Destination, Refused> {
+    if let Some(d) = private_control_plane(&name, port, config)? {
+        return Ok(d);
+    }
     if let Some(d) = dev_resolved(&name, config) {
         return Ok(d);
     }
@@ -274,6 +277,29 @@ fn pick(flow: &Flow, name: &str, addrs: &[SocketAddr]) -> Result<SocketAddr, Ref
         );
     }
     Ok(dial)
+}
+
+/// The private control plane's name (`net::private_cp`), when it is set up here: its relay's
+/// address, port 443 only, no DNS. Inspected connections only: `passthrough` never comes here, so a
+/// box not yet inspected cannot reach a private address.
+fn private_control_plane(name: &str, port: u16, config: &Config) -> Result<Option<Destination>, Refused> {
+    let Some(pin) = config.control_plane_pin.as_ref() else {
+        return Ok(None);
+    };
+    if name != cc_client::private_cp::PRIVATE_NAME {
+        return Ok(None);
+    }
+    if port != PASSTHROUGH_PORT {
+        return Err(refused(
+            DESTINATION_RULE,
+            format!("{name} is reached on port 443 only, not {port}"),
+        ));
+    }
+    Ok(Some(Destination {
+        name: name.to_owned(),
+        port,
+        addr: Some(SocketAddr::new(pin.addr, port)),
+    }))
 }
 
 /// Smoke tests only (`MITM_DEV_RESOLVE`): the name is where the test says.
@@ -330,6 +356,29 @@ mod tests {
         );
         // No SNI: the CONNECT address is the name.
         let d = intercepted(&flow("93.184.216.9", 443, None), &config()).await;
+        assert_eq!(d.map(|d| d.addr), Ok(Some(SocketAddr::from(([93, 184, 216, 9], 443)))));
+    }
+
+    #[tokio::test]
+    async fn the_private_control_plane_goes_to_its_relay_only() {
+        const NAME: &str = cc_client::private_cp::PRIVATE_NAME;
+        let mut c = config();
+        c.control_plane_host = Some(NAME.into());
+        // Without the pin (a VM, or a setting refused) the name is not dialled anywhere new.
+        let d = intercepted(&flow(NAME, 443, Some(NAME)), &c).await;
+        assert!(d.is_ok_and(|d| d.addr.is_none_or(|a| a.ip() != IpAddr::from([172, 30, 0, 4]))));
+        c.control_plane_pin = Some(crate::net::private_cp::ControlPlanePin {
+            addr: IpAddr::from([172, 30, 0, 4]),
+            ca_der: Vec::new(),
+        });
+        let d = intercepted(&flow(NAME, 443, Some(NAME)), &c).await;
+        assert_eq!(d.map(|d| d.addr), Ok(Some(SocketAddr::from(([172, 30, 0, 4], 443)))));
+        let r = intercepted(&flow(NAME, 80, Some(NAME)), &c).await;
+        assert!(r.is_err_and(|r| r.error.contains("port 443 only")));
+        // Passed through (a box not yet inspected): public addresses only, as before.
+        assert!(passthrough(&flow(NAME, 443, Some(NAME)), NAME, &c).await.is_err());
+        // Another name is untouched.
+        let d = intercepted(&flow("93.184.216.9", 443, None), &c).await;
         assert_eq!(d.map(|d| d.addr), Ok(Some(SocketAddr::from(([93, 184, 216, 9], 443)))));
     }
 

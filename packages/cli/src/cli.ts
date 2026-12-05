@@ -1,7 +1,9 @@
 import { createInterface } from "node:readline";
 import { AGENT_VERSION_MARK, adoptAgent, adoptFirewall, CONSOLE_URL_RULE, consoleOrigin, joinedAlready, joinedConsole, joinedLine, updateFromRequest } from "./adopt.js";
 import { brainConnect, brainDisconnect, brainInstall, brainStatus } from "./brain.js";
-import { parseArgs } from "node:util";
+import { type ConsoleDeps, consoleDown, consoleLogs, consoleStatus, consoleUp, realConsoleDeps } from "./console.js";
+import { consoleTrustCa, consoleUntrustCa } from "./console-trust.js";
+import { type ParseArgsConfig, parseArgs } from "node:util";
 import { connect, disconnect, doctor, type Io, readCode, realNet, status } from "./commands.js";
 import { normalizeCode } from "./pair.js";
 import { type Ask, terminalAsk } from "./menu.js";
@@ -97,6 +99,33 @@ export const USAGE = `controlclaw ${VERSION}
 
   controlclaw brain status [--json]
 
+  controlclaw console up [--port <port>] [--listen <ip>] [--public-url <https url> | --quick-tunnel] [--acme-email <address>] [--image <image>] [--yes | --no-trust-ca]
+      A self-hosted ControlClaw console in a container on this machine's Docker (Linux, or macOS with
+      Docker Desktop). It creates the firewall and the agents as containers next to it. Prints its
+      address and, on the first run, the /setup link with its one-time token. With no public address,
+      nothing is published: agents on this machine call the console back on a private name, and
+      their pages are at https://<agent>.localhost on this machine (trust-ca, below). Agents on other
+      servers need a public address: --public-url (a name of yours), or --quick-tunnel (to try it;
+      the address changes when the tunnel restarts). --acme-email: the address the agents' public
+      certificates are registered with. Run again to change a setting. At the first start with
+      nothing public it asks whether to trust the console's certificate authority (trust-ca): --yes
+      answers yes, --no-trust-ca skips it, and there is no question when stdin is not a terminal.
+
+  controlclaw console down [--purge [--force]]
+      Stops the console. Its data stays, and so do the agents it made, which keep running.
+      --purge also deletes its data (refused while it still has agents, unless --force).
+
+  controlclaw console status [--json]
+  controlclaw console logs [--follow] [--tail <lines>]
+
+  controlclaw console trust-ca
+      This machine trusts the console's own certificate authority, for the agents' .localhost
+      pages: your login keychain on macOS (it checks after adding that a certificate for another name
+      is refused, and takes the trust back if not), your browsers' store on Linux (with sudo: the
+      system's). The authority can sign names under .localhost only, and no IP address.
+  controlclaw console untrust-ca
+      Takes back what trust-ca added.
+
   Host mode and install --host need root (sudo). Docker mode needs a user who can use Docker (the
   docker group, which can do what root does). Proxy mode works without either.
 `;
@@ -121,6 +150,14 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
     }
     command = `brain ${rest[0]}`;
     rest = rest.slice(1);
+  }
+  // `console up|down|status|logs`: two words.
+  if (command === "console") {
+    if (!["up", "down", "status", "logs", "trust-ca", "untrust-ca"].includes(rest[0] ?? "")) {
+      io.err("controlclaw console up | down | status | logs | trust-ca | untrust-ca");
+      return 2;
+    }
+    return consoleCommand(rest[0]!, rest.slice(1), sys, io);
   }
   // `openclaw install`: one command of two words.
   if (command === "openclaw") {
@@ -348,6 +385,41 @@ export async function run(argv: string[], io: Io, sys: Sys = realSys(), ask: Ask
       io.err(`Unknown command: ${command}\n`);
       io.err(USAGE);
       return 2;
+  }
+}
+
+/** `console <sub>`: its own options, so the firewall's commands keep theirs. */
+export async function consoleCommand(sub: string, args: string[], sys: Sys, io: Io, deps: ConsoleDeps = realConsoleDeps): Promise<number> {
+  const options: Record<string, ParseArgsConfig["options"]> = {
+    up: { port: { type: "string" }, listen: { type: "string" }, "public-url": { type: "string" }, "quick-tunnel": { type: "boolean" }, image: { type: "string" }, "acme-email": { type: "string" }, yes: { type: "boolean", short: "y" }, "no-trust-ca": { type: "boolean" } },
+    down: { purge: { type: "boolean" }, force: { type: "boolean" } },
+    status: { json: { type: "boolean" } },
+    logs: { follow: { type: "boolean", short: "f" }, tail: { type: "string" } },
+    "trust-ca": {},
+    "untrust-ca": {},
+  };
+  let values: Record<string, string | boolean | undefined>;
+  try {
+    ({ values } = parseArgs({ args, strict: true, allowPositionals: false, options: options[sub] }) as { values: Record<string, string | boolean | undefined> });
+  } catch (e) {
+    io.err((e as Error).message);
+    return 2;
+  }
+  const s = (k: string) => (typeof values[k] === "string" ? (values[k] as string) : undefined);
+  const b = (k: string) => values[k] === true;
+  switch (sub) {
+    case "up":
+      return consoleUp(sys, io, { port: s("port"), listen: s("listen"), publicUrl: s("public-url"), quickTunnel: b("quick-tunnel"), image: s("image"), acmeEmail: s("acme-email"), yes: b("yes"), noTrustCa: b("no-trust-ca") }, deps);
+    case "down":
+      return consoleDown(sys, io, { purge: b("purge"), force: b("force") });
+    case "status":
+      return consoleStatus(sys, io, { json: b("json") });
+    case "trust-ca":
+      return consoleTrustCa(sys, io);
+    case "untrust-ca":
+      return consoleUntrustCa(sys, io);
+    default:
+      return consoleLogs(sys, io, { follow: b("follow"), tail: s("tail") }, deps);
   }
 }
 

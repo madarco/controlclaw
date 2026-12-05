@@ -179,6 +179,9 @@ pub fn register(
                 cc_auth::sign::agent_token(&keys, &box_id, vm, "phone", claims).map_err(|e| e.to_string())
             }),
             host_for: Arc::new(|vm| crate::core::core().and_then(|c| c.agents.host_for(vm))),
+            dial_for: Some(Arc::new(|vm| {
+                crate::core::core().and_then(|c| c.agents.route_for(vm)?.dial)
+            })),
             media_dir: app.config.proxy_config_dir.clone(),
             control: Arc::new(move |sid, fields| {
                 let c = c.clone();

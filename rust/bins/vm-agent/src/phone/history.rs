@@ -951,8 +951,8 @@ pub(crate) mod tests {
             "providerCallId": csid(id.chars().next().unwrap_or('0')),
             "direction": "inbound",
             "state": "completed",
-            "from": "+19452774183",
-            "to": "+18885551817",
+            "from": "+14155550142",
+            "to": "+14155550144",
             "startedAt": T,
             "answeredAt": T + 1_000,
             "endedAt": T + 41_000,
@@ -1049,7 +1049,7 @@ pub(crate) mod tests {
             &[
                 rec(
                     C,
-                    json!({"from": "+18885551817", "to": "+18885551817", "transcript": []}),
+                    json!({"from": "+14155550144", "to": "+14155550144", "transcript": []}),
                 ),
                 rec(A, json!({"state": "active", "endedAt": null, "endReason": null})),
                 rec(B, json!({"startedAt": T + 60_000})),
@@ -1115,8 +1115,8 @@ pub(crate) mod tests {
         assert_eq!(a["provider"], "gateway");
         assert_eq!(a["model"], "openai/gpt-realtime-1.5");
         assert_eq!(a["replyModel"], "openai/gpt-5.6-sol");
-        assert_eq!(a["from"], "…4183");
-        assert_eq!(a["to"], "…1817");
+        assert_eq!(a["from"], "…0142");
+        assert_eq!(a["to"], "…0144");
         assert_eq!(a["durationSeconds"], 40);
 
         // The relay refused the stream (T-138), then classic answered and one reply failed.

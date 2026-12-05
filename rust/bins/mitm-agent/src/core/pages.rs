@@ -133,6 +133,15 @@ pub fn register(reg: &mut Registry, core: &Arc<Core>) {
     app.contracts
         .page_access
         .set(Arc::new(super::slots::Pages(access.clone())));
+    let c5 = core.clone();
+    access.set_tailnet(Arc::new(move || match c5.tailscale.get() {
+        Some(t) => (t.own_tailnet_name(), t.serve_hosts()),
+        None => (None, Vec::new()),
+    }));
+    let c6 = core.clone();
+    access.set_console_tailnet(Arc::new(move || {
+        c6.tailscale.get().and_then(|t| t.console_tailnet_origin())
+    }));
     let a = access.clone();
     core.agents.set_pinned(Arc::new(move |vm: &str| a.pinned_host(vm)));
     let a = access.clone();
@@ -172,7 +181,8 @@ pub fn register(reg: &mut Registry, core: &Arc<Core>) {
     reader.standalone = standalone;
     let reader = Arc::new(reader);
     app.contracts.fw_logs.set(Arc::new(super::slots::Logs(reader.clone())));
-    let firewall_url = app.config.firewall_url.clone();
+    // Links for people: the console in their browser (`console_page_base`).
+    let firewall_url = app.config.console_page_base.clone();
     let console = {
         let u = firewall_url.clone();
         Arc::new(move || {

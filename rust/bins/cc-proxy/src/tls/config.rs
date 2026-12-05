@@ -67,13 +67,43 @@ fn roots() -> Arc<RootCertStore> {
             for e in &found.errors {
                 tracing::warn!("[proxy] system roots: {e}");
             }
-            let (added, _) = store.add_parsable_certificates(found.certs);
+            // The private control plane's CA vouches for the console only, through its own check
+            // (`connect_private`), never for a site checked against these roots.
+            let certs = found
+                .certs
+                .into_iter()
+                .filter(|c| !cc_client::private_cp::is_constrained_to(c, cc_client::private_cp::PRIVATE_NAME));
+            let (added, _) = store.add_parsable_certificates(certs);
             if added == 0 {
                 store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             }
             Arc::new(store)
         })
         .clone()
+}
+
+/// TLS to the private control plane's relay: its certificate checked against its CA alone, with
+/// the ALPN the agent offered (h2 and http/1.1 only).
+pub async fn connect_private(
+    pin: &crate::net::private_cp::ControlPlanePin,
+    offered: Vec<Vec<u8>>,
+    io: tokio::net::TcpStream,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, String> {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(pin.ca_der.clone()))
+        .map_err(|e| format!("the control plane's CA: {e}"))?;
+    let mut cfg = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = server_alpn(&offered);
+    let name = ServerName::try_from(cc_client::private_cp::PRIVATE_NAME).map_err(|e| e.to_string())?;
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(name, io)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The upstream TLS configs, one per ALPN choice, built once.

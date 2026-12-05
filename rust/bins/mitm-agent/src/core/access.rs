@@ -508,7 +508,15 @@ pub struct AccessFirewall {
     state: Mutex<State>,
     /// The store would not open at start, so the pins it had are lost (`pinnedAgents`).
     pins_lost: bool,
+    /// Remote access (`tailscale.rs`): this firewall's own tailnet name, and each agent's that
+    /// joined with Serve. Set once the Tailscale module is up; nothing before.
+    tailnet: std::sync::OnceLock<TailnetNames>,
+    /// The console's tailnet address (Remote access), pushed to the agents with this firewall's own.
+    console_tailnet: std::sync::OnceLock<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
 }
+
+/// `(this firewall's tailnet name, [(agent vm id, its tailnet name)])`.
+pub type TailnetNames = Arc<dyn Fn() -> (Option<String>, Vec<(String, String)>) + Send + Sync>;
 
 /// What an `authorize*` grants.
 #[derive(Debug, Clone, PartialEq)]
@@ -542,7 +550,45 @@ impl AccessFirewall {
                 listing: false,
             }),
             pins_lost,
+            tailnet: std::sync::OnceLock::new(),
+            console_tailnet: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Where this firewall and its agents are on the owner's tailnet (Remote access).
+    pub fn set_tailnet(&self, names: TailnetNames) {
+        let _ = self.tailnet.set(names);
+    }
+
+    /// The console's tailnet address (Remote access).
+    pub fn set_console_tailnet(&self, f: Arc<dyn Fn() -> Option<String> + Send + Sync>) {
+        let _ = self.console_tailnet.set(f);
+    }
+
+    /// What `push_config` tells each agent: this firewall's origin, and with Remote access the
+    /// firewall's and the console's tailnet origins. The agent keeps the last one it was told.
+    fn config_body(&self, origin: &str) -> Value {
+        let mut body = json!({"firewallOrigin": origin});
+        if let Some(n) = self.tailnet_names().0 {
+            body["firewallTailnetOrigin"] = json!(format!("https://{n}"));
+        }
+        if let Some(o) = self.console_tailnet.get().and_then(|f| f()) {
+            body["consoleTailnetOrigin"] = json!(o);
+        }
+        body
+    }
+
+    fn tailnet_names(&self) -> (Option<String>, Vec<(String, String)>) {
+        self.tailnet.get().map(|f| f()).unwrap_or_default()
+    }
+
+    /// This firewall's own origins: its name, and its tailnet name while Serve answers there.
+    fn is_mine(&self, origin: Option<&str>) -> bool {
+        let Some(origin) = origin else { return false };
+        if self.origin().as_deref() == Some(origin) {
+            return true;
+        }
+        self.tailnet_names().0.is_some_and(|n| format!("https://{n}") == origin)
     }
 
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
@@ -581,7 +627,15 @@ impl AccessFirewall {
         (self.opts.code_routes)()
             .into_iter()
             .map(|mut r| {
-                r.senders.retain(|s| !matches!(s, CodeSender::Dev));
+                // Nobody reads a code on these: the dev route, and a container firewall's own route
+                // to this console (`requested_via::container_route`, T-27), where a code protects
+                // nothing (the console is root on the box). A browser there is enrolled as on first
+                // use; without this its code went to the console, which has no way to show it, and
+                // the agent's page asked a person for it (live test, 2026-12-05).
+                r.senders.retain(|s| {
+                    !matches!(s, CodeSender::Dev)
+                        && !matches!(s, CodeSender::Person { kind, .. } if kind == "container")
+                });
                 r
             })
             .filter(|r| !r.senders.is_empty())
@@ -660,7 +714,18 @@ impl AccessFirewall {
                 }
             }
         }
-        None
+        // An agent's tailnet name, while it serves its pages there (Remote access). Never a name an
+        // agent is pinned to: a pin always wins.
+        let pinned = |n: &str| {
+            st.store
+                .pins
+                .values()
+                .any(|p| p.hostname == n || p.access_hostname.as_deref() == Some(n))
+        };
+        self.tailnet_names()
+            .1
+            .into_iter()
+            .find(|(vm, n)| live.contains(vm) && format!("https://{n}") == want && !pinned(n))
     }
 
     /// `pinnedHost`: the hostname pinned the first time the agent appeared.
@@ -1076,8 +1141,8 @@ impl AccessFirewall {
         jwt: &str,
         next: &str,
     ) -> Option<Authorized> {
-        let mine = self.origin()?;
-        if origin != Some(mine.as_str()) {
+        self.origin()?;
+        if !self.is_mine(origin) {
             return None;
         }
         let intent = self.verify_intent(jwt).await?;
@@ -1121,8 +1186,8 @@ impl AccessFirewall {
         jwt: &str,
         next: &str,
     ) -> Option<Authorized> {
-        let mine = self.origin()?;
-        if origin != Some(mine.as_str()) {
+        self.origin()?;
+        if !self.is_mine(origin) {
             return None;
         }
         let intent = self.verify_intent(jwt).await?;
@@ -1173,7 +1238,7 @@ impl AccessFirewall {
         let Some(mine) = self.origin() else {
             return refuse("no keys/vm_hostname, so this firewall has no address to compare");
         };
-        if req.origin.as_deref() != Some(mine.as_str()) {
+        if !self.is_mine(req.origin.as_deref()) {
             return refuse(&format!("opened at {:?}, not {mine}", req.origin));
         }
         let Some(intent) = self.verify_intent(jwt).await else {
@@ -1348,6 +1413,9 @@ impl AccessFirewall {
                 let CodeSender::Person { kind, id, .. } = sender else {
                     continue;
                 };
+                if super::requested_via::handed_back_kind(kind) {
+                    continue;
+                }
                 super::own_messages::remember_own(&text);
                 let target = AgentTarget::new(&route.vm_id, &route.hostname);
                 match self
@@ -1387,6 +1455,9 @@ impl AccessFirewall {
     /// `pushConfig`: tell each agent where its firewall is, retried with a backoff.
     pub async fn push_config(&self) {
         let Some(origin) = self.origin() else { return };
+        // Pushed again whenever any of it changes: a tailnet name that came later, or a rename.
+        let body = self.config_body(&origin);
+        let pushed = body.to_string();
         let (_, live) = self.live();
         let now = self.now();
         let due: Vec<(String, String, bool)> = {
@@ -1399,7 +1470,7 @@ impl AccessFirewall {
                 .collect();
             let mut due = Vec::new();
             for (vm_id, host) in pins {
-                if !live.contains(&vm_id) || st.configured.get(&vm_id) == Some(&origin) {
+                if !live.contains(&vm_id) || st.configured.get(&vm_id) == Some(&pushed) {
                     continue;
                 }
                 let tried = st.config_tried.get(&vm_id).copied();
@@ -1418,14 +1489,9 @@ impl AccessFirewall {
         };
         for (vm_id, host, first) in due {
             let target = AgentTarget::new(&vm_id, &host);
-            match self
-                .opts
-                .agent
-                .post(&target, "/access/config", &json!({"firewallOrigin": origin}))
-                .await
-            {
+            match self.opts.agent.post(&target, "/access/config", &body).await {
                 Ok(_) => {
-                    self.st().configured.insert(vm_id, origin.clone());
+                    self.st().configured.insert(vm_id, pushed.clone());
                     tracing::info!("[access] {host} knows this firewall is at {origin}");
                 }
                 Err(e) if first => {

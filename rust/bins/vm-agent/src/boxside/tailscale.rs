@@ -142,6 +142,19 @@ pub fn parse_status(raw: &str) -> Value {
 pub struct Tailscale {
     runner: Arc<dyn Runner>,
     settle_delay: Duration,
+    /// Where a Serve join keeps the box's tailnet name (`tailnet.rs`); none in tests that do not ask.
+    state_dir: Option<std::path::PathBuf>,
+    /// Serve may be turned on here (`private_cp::tailnet_serve_on`): the role's marker, on the box
+    /// container image.
+    serve_allowed: bool,
+}
+
+/// Tailscale Serve answers HTTPS on 443 (`tailscale serve status --json`, through the helper).
+pub fn serve_answers(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.get("TCP")?.get("443")?.get("HTTPS")?.as_bool())
+        .unwrap_or(false)
 }
 
 /// A failure the route answers with 409 (`TailscaleUnsupportedError`) or 500.
@@ -155,7 +168,21 @@ impl Tailscale {
         Self {
             runner,
             settle_delay: JOIN_SETTLE_DELAY,
+            state_dir: None,
+            serve_allowed: cc_client::private_cp::tailnet_serve_on(),
         }
+    }
+
+    /// Whether Serve is allowed, for tests (the box decides it from its own files otherwise).
+    #[cfg(test)]
+    pub fn with_serve_allowed(mut self, on: bool) -> Self {
+        self.serve_allowed = on;
+        self
+    }
+
+    pub fn with_state_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.state_dir = Some(dir);
+        self
     }
 
     #[cfg(test)]
@@ -188,15 +215,47 @@ impl Tailscale {
     }
 
     /// Join the tailnet; the key is gone when this returns.
+    #[cfg(test)]
     pub async fn apply(&self, auth_key: &str, ssh: bool, hostname: &str) -> Result<Value, TsError> {
+        self.apply_with(auth_key, ssh, hostname, false, None, None).await
+    }
+
+    /// Join, with Tailscale Serve for the box's pages when `serve` (Remote access on a self-hosted
+    /// console): never with Tailscale SSH. `console_origin` is the console's own `ts.net` origin,
+    /// kept for the pages' links back to it.
+    pub async fn apply_with(
+        &self,
+        auth_key: &str,
+        ssh: bool,
+        hostname: &str,
+        serve: bool,
+        console_origin: Option<&str>,
+        firewall_origin: Option<&str>,
+    ) -> Result<Value, TsError> {
         if !valid_hostname(hostname) {
             return Err(TsError::Failed("that hostname is not one a tailnet will accept".into()));
         }
+        if serve && ssh {
+            return Err(TsError::Failed(
+                "Tailscale Serve for the pages is never with Tailscale SSH".into(),
+            ));
+        }
+        // Only where the console asked for it: the role's marker, on the box container image. The
+        // helper refuses it too; this says why before anything starts.
+        if serve && !self.serve_allowed {
+            return Err(TsError::Failed(
+                "Tailscale Serve is not on for this agent. It is only for a self-hosted console's own Docker boxes.".into(),
+            ));
+        }
         let flag = if ssh { "ssh1" } else { "ssh0" };
+        let mut args = vec!["-n", HELPER, "up", hostname, flag];
+        if serve {
+            args.push("serve");
+        }
         if let Err(e) = exec(
             self.runner.as_ref(),
             "sudo",
-            &["-n", HELPER, "up", hostname, flag],
+            &args,
             UP_TIMEOUT,
             Some(&format!("{auth_key}\n")),
         )
@@ -230,7 +289,42 @@ impl Tailscale {
             .unwrap_or("an unnamed node")
             .to_string();
         tracing::info!("[tailscale] joined as {shown} (ssh {})", if ssh { "on" } else { "off" });
-        Ok(json!({"ok": true, "ssh": ssh, "node": {"name": status["name"], "ip": status["ip"]}}))
+        let mut out = json!({"ok": true, "ssh": ssh, "node": {"name": status["name"], "ip": status["ip"]}});
+        if serve {
+            let answers = self.serve_status().await;
+            let name = status["name"].as_str().filter(|n| super::tailnet::valid_name(n));
+            if answers && let (Some(dir), Some(name)) = (&self.state_dir, name) {
+                let t = super::tailnet::Tailnet {
+                    name: name.to_string(),
+                    console_origin: console_origin.and_then(super::tailnet::console_origin),
+                    firewall_origin: firewall_origin.and_then(super::tailnet::console_origin),
+                };
+                if let Err(e) = super::tailnet::save(dir, &t) {
+                    tracing::error!("[tailscale] could not keep the tailnet name: {e}");
+                }
+            }
+            out["serve"] = json!(answers && name.is_some());
+            if !answers {
+                tracing::warn!("[tailscale] joined, but Tailscale Serve does not answer on 443");
+            }
+        }
+        Ok(out)
+    }
+
+    /// `cc-tailscale serve-status`: Serve answers HTTPS on 443.
+    async fn serve_status(&self) -> bool {
+        match exec(
+            self.runner.as_ref(),
+            "sudo",
+            &["-n", HELPER, "serve-status"],
+            CLI_TIMEOUT,
+            None,
+        )
+        .await
+        {
+            Ok(out) => serve_answers(&out.stdout),
+            Err(_) => false,
+        }
     }
 
     pub async fn logout(&self) -> Result<Value, TsError> {
@@ -250,6 +344,9 @@ impl Tailscale {
                 "Tailscale could not leave the network: {}",
                 failure_line(&e)
             )));
+        }
+        if let Some(dir) = &self.state_dir {
+            super::tailnet::clear(dir);
         }
         tracing::info!("[tailscale] left the tailnet");
         Ok(json!({"ok": true}))
@@ -295,7 +392,18 @@ pub async fn handle(app: &crate::app::App, ts: &Tailscale, req: Req) -> Resp {
             let Some(hostname) = b.get("hostname").and_then(Value::as_str).filter(|h| !h.is_empty()) else {
                 return send_json(400, &json!({"ok": false, "error": "hostname required"}), &[]);
             };
-            ts.apply(key, b.get("ssh") == Some(&Value::Bool(true)), hostname).await
+            let serve = b.get("serve") == Some(&Value::Bool(true));
+            let console_origin = b.get("consoleOrigin").and_then(Value::as_str);
+            let firewall_origin = b.get("firewallOrigin").and_then(Value::as_str);
+            ts.apply_with(
+                key,
+                b.get("ssh") == Some(&Value::Bool(true)),
+                hostname,
+                serve,
+                console_origin,
+                firewall_origin,
+            )
+            .await
         }
         _ => return send_json(404, &json!({"error": "Not found"}), &[]),
     };
