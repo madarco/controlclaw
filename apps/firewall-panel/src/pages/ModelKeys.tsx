@@ -16,6 +16,8 @@ import {
   AlertDialogTitle,
 } from "@controlclaw/console-ui/ui/alert-dialog";
 import { Badge, Card, EmptyState, Field, Select } from "@controlclaw/console-ui/kit/console-ui";
+import { CredentialCheck } from "@controlclaw/console-ui/kit/CredentialCheck";
+import { llmCheckLine, type LlmCheckData } from "@controlclaw/console-ui/lib/llm-check";
 import { errorText, fw } from "../api/client";
 import { FormError } from "../auth/AuthFrame";
 
@@ -111,7 +113,20 @@ export function ModelKeyForm({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/** Settings → AI model keys: the keys the firewall holds, and adding or removing one. */
+/** A key's live check: the firewall makes one request with it that changes nothing, and says what the provider answered. */
+function KeyCheck({ modelKey }: { modelKey: Schemas["ModelKey"] }) {
+  const check = useMutation({
+    mutationFn: () => fw.post("/api/llm/keys/{provider}/check", { path: { provider: modelKey.provider }, body: {} }),
+  });
+  const line = check.data
+    ? llmCheckLine((check.data.data ?? {}) as LlmCheckData, { provider: modelKey.name, signIn: false })
+    : check.error
+      ? { result: "error" as const, tone: "ask" as const, text: errorText(check.error) }
+      : null;
+  return <CredentialCheck className="mt-2" line={line} checking={check.isPending} onCheck={() => check.mutate()} data-testid={`model-key-check-${modelKey.provider}`} />;
+}
+
+/** Settings → AI model keys: the keys the firewall holds, adding or removing one, and checking that one works. */
 export function ModelKeysCard() {
   const keys = useModelKeys();
   const after = useKeysAfter();
@@ -154,6 +169,7 @@ export function ModelKeysCard() {
                   </div>
                   <div className="font-mono text-[12.5px] text-ink-2">{k.hint}</div>
                   {k.lastError ? <div className="text-[12.5px] text-block">{k.lastError}</div> : null}
+                  {k.state === "active" ? <KeyCheck modelKey={k} /> : null}
                 </div>
                 <Button variant="ghost" size="icon-sm" aria-label={`Remove the ${k.name} key`} onClick={() => {
                     remove.reset();

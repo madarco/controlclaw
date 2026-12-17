@@ -1,0 +1,3 @@
+ALTER TABLE "ai_finding_review" ADD COLUMN "repeat_of" text;--> statement-breakpoint
+ALTER TABLE "ai_finding_review" ADD CONSTRAINT "ai_finding_review_repeat_of_agent_activity_id_fk" FOREIGN KEY ("repeat_of") REFERENCES "public"."agent_activity"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ai_finding_review_repeat_of_idx" ON "ai_finding_review" USING btree ("repeat_of");

@@ -1,0 +1,595 @@
+{
+  "templates": [
+    {
+      "id": "blank",
+      "description": "An agent as it comes.",
+      "hash": "4f53cda18c2baa0c",
+      "todo": [],
+      "name": "blank",
+      "steps": []
+    },
+    {
+      "id": "chief-of-staff",
+      "description": "A work routine for one person.",
+      "hash": "3cdd24e665beacac",
+      "todo": [
+        {
+          "id": "google",
+          "title": "Connect Google",
+          "why": "It reads the calendar and mail to write the morning brief and sort the inbox.",
+          "go": "connect-google",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "channel",
+          "title": "Connect a channel",
+          "why": "You get the morning brief and its questions there.",
+          "go": "connect-channel",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "meetings",
+          "title": "Turn on Meetings",
+          "why": "It joins meetings from the calendar, stays quiet and sends you the notes.",
+          "go": "turn-on-meetings",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "email-allowed",
+          "title": "Let it email the person it works for and your company",
+          "why": "It asks you before it emails anyone else.",
+          "go": "email-rules",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "tickets",
+          "title": "Connect Linear or another ticketing tool",
+          "why": "It reads and updates your tickets.",
+          "go": "connect-app",
+          "secret": null,
+          "optional": true
+        }
+      ],
+      "name": "chief-of-staff",
+      "steps": [
+        {
+          "id": "soul",
+          "kind": "file",
+          "title": "Write the agent's instructions",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "SOUL.md",
+            "from": "files/SOUL.md"
+          }
+        },
+        {
+          "id": "agents",
+          "kind": "file",
+          "title": "Write how the agent works",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "AGENTS.md",
+            "from": "files/AGENTS.md"
+          }
+        },
+        {
+          "id": "controlclaw-tools",
+          "kind": "controlclaw.setting",
+          "title": "Let the agent read its ControlClaw settings, not change them",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "agent_tools_set_mode",
+            "values": {
+              "mode": "read"
+            }
+          }
+        },
+        {
+          "id": "email",
+          "kind": "controlclaw.setting",
+          "title": "Ask before the agent emails anyone new",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "email_set_agent_outbound",
+            "values": {
+              "mode": "ask"
+            }
+          }
+        },
+        {
+          "id": "morning-brief",
+          "kind": "openclaw.schedule",
+          "title": "Schedule the morning brief at 08:00",
+          "optional": false,
+          "needs": [],
+          "schedule": {
+            "name": "morning-brief",
+            "cron": "0 8 * * *",
+            "every": null,
+            "timeZone": null,
+            "message": "Morning brief: today's calendar, what in the inbox needs an answer, and what is still open from yesterday. Keep it short.",
+            "deliver": "announce",
+            "enabled": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "example",
+      "description": "A small template used to test applying a template when an agent is created.",
+      "hash": "867b77620456b177",
+      "todo": [
+        {
+          "id": "channel",
+          "title": "Connect a channel",
+          "why": "So you can talk to the example agent.",
+          "go": "connect-channel",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "example-token",
+          "title": "Add the example secret",
+          "why": "The greeting step would use it.",
+          "go": "add-secret",
+          "secret": "EXAMPLE_TOKEN",
+          "optional": true
+        }
+      ],
+      "name": "example",
+      "steps": [
+        {
+          "id": "about",
+          "kind": "file",
+          "title": "Write down who this agent is for",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "ABOUT.md",
+            "from": "files/ABOUT.md"
+          }
+        },
+        {
+          "id": "thinking",
+          "kind": "openclaw.config",
+          "title": "Set how much the agent thinks before it answers",
+          "optional": false,
+          "needs": [],
+          "config": {
+            "path": "agents.defaults.thinkingDefault",
+            "value": "medium"
+          }
+        },
+        {
+          "id": "docs-access",
+          "kind": "controlclaw.setting",
+          "title": "Allow the example documentation site",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "egress_create_rule",
+            "values": {
+              "matchDomain": "docs.example.com",
+              "effect": "allow"
+            }
+          }
+        },
+        {
+          "id": "greeting",
+          "kind": "run",
+          "title": "Leave a greeting in the workspace",
+          "optional": false,
+          "needs": [],
+          "run": {
+            "apply": "scripts/greeting-apply.sh",
+            "verify": "scripts/greeting-verify.sh"
+          }
+        }
+      ]
+    },
+    {
+      "id": "example-failing",
+      "description": "A template with a step that fails.",
+      "hash": "ddc3af4007e8772a",
+      "todo": [],
+      "name": "example-failing",
+      "steps": [
+        {
+          "id": "note",
+          "kind": "file",
+          "title": "Write a note in the workspace",
+          "optional": false,
+          "needs": [],
+          "writes": {
+            "path": "example-note.md",
+            "from": "note.md"
+          }
+        },
+        {
+          "id": "broken",
+          "kind": "run",
+          "title": "A step that cannot work",
+          "optional": false,
+          "needs": [],
+          "run": {
+            "apply": "broken.sh",
+            "verify": "broken.sh"
+          }
+        },
+        {
+          "id": "never",
+          "kind": "file",
+          "title": "A step after the broken one",
+          "optional": false,
+          "needs": [],
+          "writes": {
+            "path": "example-never.md",
+            "from": "note.md"
+          }
+        }
+      ]
+    },
+    {
+      "id": "personal-assistant",
+      "description": "One person's general helper.",
+      "hash": "f0172aee0081d06f",
+      "todo": [
+        {
+          "id": "channel",
+          "title": "Connect a channel",
+          "why": "You can message it on Telegram, WhatsApp or Slack.",
+          "go": "connect-channel",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "meetings",
+          "title": "Turn on Meetings",
+          "why": "It joins meetings from invites, takes notes and sends reminders.",
+          "go": "turn-on-meetings",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "email-person",
+          "title": "Let it email the person it works for",
+          "why": "It asks you before it emails anyone else.",
+          "go": "email-rules",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "google",
+          "title": "Connect Google",
+          "why": "It can use the calendar and the inbox.",
+          "go": "connect-google",
+          "secret": null,
+          "optional": true
+        },
+        {
+          "id": "meet-sign-in",
+          "title": "Sign it in to Meet",
+          "why": "It joins meetings with its own account, not as a guest.",
+          "go": "meet-sign-in",
+          "secret": null,
+          "optional": true
+        },
+        {
+          "id": "phone",
+          "title": "Give it a phone number",
+          "why": "It can answer and make phone calls.",
+          "go": "phone-number",
+          "secret": null,
+          "optional": true
+        }
+      ],
+      "name": "personal-assistant",
+      "steps": [
+        {
+          "id": "soul",
+          "kind": "file",
+          "title": "Write the agent's instructions",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "SOUL.md",
+            "from": "files/SOUL.md"
+          }
+        },
+        {
+          "id": "agents",
+          "kind": "file",
+          "title": "Write how the agent works",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "AGENTS.md",
+            "from": "files/AGENTS.md"
+          }
+        },
+        {
+          "id": "controlclaw-tools",
+          "kind": "controlclaw.setting",
+          "title": "Let the agent read its ControlClaw settings, not change them",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "agent_tools_set_mode",
+            "values": {
+              "mode": "read"
+            }
+          }
+        },
+        {
+          "id": "email",
+          "kind": "controlclaw.setting",
+          "title": "Ask before the agent emails anyone new",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "email_set_agent_outbound",
+            "values": {
+              "mode": "ask"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "software-factory",
+      "description": "Takes tickets, opens pull requests.",
+      "hash": "6a8073dbf5e2be9e",
+      "todo": [
+        {
+          "id": "github-token",
+          "title": "Add your GitHub token as a firewall secret",
+          "why": "It opens pull requests with the token but never sees it.",
+          "go": "add-secret",
+          "secret": "GITHUB_TOKEN",
+          "optional": false
+        },
+        {
+          "id": "repositories",
+          "title": "Name the repositories it works on",
+          "why": "It works only on the repositories you list in its instructions.",
+          "go": "files",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "channel",
+          "title": "Connect a channel or Team chat",
+          "why": "It tells you there what it started, what it opened and where it is stuck.",
+          "go": "connect-channel",
+          "secret": null,
+          "optional": false
+        }
+      ],
+      "name": "software-factory",
+      "steps": [
+        {
+          "id": "soul",
+          "kind": "file",
+          "title": "Write the agent's instructions",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "SOUL.md",
+            "from": "files/SOUL.md"
+          }
+        },
+        {
+          "id": "agents",
+          "kind": "file",
+          "title": "Write how the agent works",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "AGENTS.md",
+            "from": "files/AGENTS.md"
+          }
+        },
+        {
+          "id": "controlclaw-tools",
+          "kind": "controlclaw.setting",
+          "title": "Let the agent read its ControlClaw settings, not change them",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "agent_tools_set_mode",
+            "values": {
+              "mode": "read"
+            }
+          }
+        },
+        {
+          "id": "email",
+          "kind": "controlclaw.setting",
+          "title": "Turn off sending email",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "email_set_agent_outbound",
+            "values": {
+              "mode": "block"
+            }
+          }
+        },
+        {
+          "id": "local-bin",
+          "kind": "run",
+          "title": "Put the agent's own tools on its PATH, after the system's",
+          "optional": false,
+          "needs": [],
+          "run": {
+            "apply": "scripts/path-apply.sh",
+            "verify": "scripts/path-verify.sh"
+          }
+        },
+        {
+          "id": "gh",
+          "kind": "run",
+          "title": "Install the GitHub CLI",
+          "optional": true,
+          "needs": [],
+          "run": {
+            "apply": "scripts/gh-apply.sh",
+            "verify": "scripts/gh-verify.sh"
+          }
+        },
+        {
+          "id": "uv",
+          "kind": "run",
+          "title": "Install uv, for Python projects and pip",
+          "optional": true,
+          "needs": [],
+          "run": {
+            "apply": "scripts/uv-apply.sh",
+            "verify": "scripts/uv-verify.sh"
+          }
+        },
+        {
+          "id": "ripgrep",
+          "kind": "run",
+          "title": "Install ripgrep",
+          "optional": true,
+          "needs": [],
+          "run": {
+            "apply": "scripts/rg-apply.sh",
+            "verify": "scripts/rg-verify.sh"
+          }
+        },
+        {
+          "id": "build-tools",
+          "kind": "run",
+          "title": "Check make, git, Node.js and Docker Compose",
+          "optional": false,
+          "needs": [],
+          "run": {
+            "apply": "scripts/tools-verify.sh",
+            "verify": "scripts/tools-verify.sh"
+          }
+        }
+      ]
+    },
+    {
+      "id": "support",
+      "description": "Answers customers.",
+      "hash": "7177af207231b755",
+      "todo": [
+        {
+          "id": "channel",
+          "title": "Connect the channel your customers use",
+          "why": "Your customers can message the agent there.",
+          "go": "connect-channel",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "knowledge",
+          "title": "Add your knowledge files",
+          "why": "It answers only from the files in its knowledge folder.",
+          "go": "files",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "company-site",
+          "title": "Allow your company site and help centre",
+          "why": "It reads your own pages and asks you before it opens any other site.",
+          "go": "company-domain-rule",
+          "secret": null,
+          "optional": false
+        },
+        {
+          "id": "email-anyone",
+          "title": "Let anyone write to it",
+          "why": "Customers can email it, and it replies only to people who wrote first.",
+          "go": "email-rules",
+          "secret": null,
+          "optional": true
+        }
+      ],
+      "name": "support",
+      "steps": [
+        {
+          "id": "soul",
+          "kind": "file",
+          "title": "Write the agent's instructions",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "SOUL.md",
+            "from": "files/SOUL.md"
+          }
+        },
+        {
+          "id": "agents",
+          "kind": "file",
+          "title": "Write how the agent works",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "AGENTS.md",
+            "from": "files/AGENTS.md"
+          }
+        },
+        {
+          "id": "knowledge",
+          "kind": "file",
+          "title": "Make the folder its answers come from",
+          "optional": false,
+          "needs": [],
+          "ifMissing": true,
+          "writes": {
+            "path": "knowledge/README.md",
+            "from": "files/knowledge-README.md"
+          }
+        },
+        {
+          "id": "controlclaw-tools",
+          "kind": "controlclaw.setting",
+          "title": "Turn off the agent's ControlClaw tools",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "agent_tools_set_mode",
+            "values": {
+              "mode": "off"
+            }
+          }
+        },
+        {
+          "id": "email",
+          "kind": "controlclaw.setting",
+          "title": "Let the agent email only people on the allowed list",
+          "optional": false,
+          "needs": [],
+          "setting": {
+            "tool": "email_set_agent_outbound",
+            "values": {
+              "mode": "listed"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

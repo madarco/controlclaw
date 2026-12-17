@@ -1,0 +1,17 @@
+/* The console's stylesheet: globals.css, and every class of the shared UI package
+   (packages/console-ui), which Tailwind does not find on its own outside apps/saas. */
+@import "./globals.css";
+@source "../../../packages/console-ui/src";
+@source "../../../packages/cc-shell/src";
+@source "../../../rust/bins/vm-agent/src/boxside/pages/screen.html";
+@source "../../../rust/bins/vm-agent/src/boxside/pages/screen.js";
+@source "../../../rust/bins/vm-agent/src/boxside/pages/whatsapp.html";
+@source "../../../rust/bins/vm-agent/src/boxside/pages/whatsapp.js";
+/* The firewall's own pages and their kit, for their demos (/demo/fw-pages). */
+@source "../../../rust/bins/mitm-agent/src/core/fw_kit.js";
+@source "../../../rust/bins/mitm-agent/src/core/fw_shell.rs";
+@source "../../../rust/crates/cc-shell/src/lib.rs";
+@source "../../../rust/bins/mitm-agent/src/channels/content_rules";
+@source "../../../rust/bins/mitm-agent/src/channels/ai/page";
+@source "../../../rust/bins/mitm-agent/src/integrations/logins/page";
+@source "../../../rust/bins/mitm-agent/src/integrations/doctor/page";

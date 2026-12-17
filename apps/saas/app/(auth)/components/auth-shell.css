@@ -1,0 +1,422 @@
+/* ============================================================
+   ControlClaw — the onboarding wizard and the sign-in pages (AuthShell).
+   Ported from theme/onboard so the live screens match the design
+   exactly. All rules are scoped under `.ob-root` and tokens are
+   redefined there (warm-gray rail, blue primary, green "allow"
+   accents) so nothing leaks into the app. `.dark .ob-root` swaps the
+   tokens for the console's dark palette.
+   ============================================================ */
+/* Fonts come from next/font in app/layout.tsx (--font-inter, --font-instrument-serif,
+   --font-jetbrains-mono on <html>); no Google Fonts request from here. */
+
+.ob-root {
+  --background: #ffffff;
+  --foreground: #0d1117;
+  --foreground-2: #3b4252;
+  --muted: #f3f2ed;
+  --muted-2: #efeee8;
+  --muted-foreground: #6b7280;
+  --border: #e7e4dc;
+  --border-2: #dedbd1;
+  --input: #dedbd1;
+  --ring: oklch(0.52 0.18 265);
+  --primary: oklch(0.52 0.18 265);
+  --primary-hover: oklch(0.34 0.17 265);
+  --primary-ink: oklch(0.34 0.17 265);
+  --primary-soft: oklch(0.96 0.03 265);
+  --primary-soft-fg: oklch(0.34 0.17 265);
+  --primary-border: oklch(0.85 0.07 265);
+  --ink: #0d1117;
+  --allow: oklch(0.62 0.13 160);
+  --allow-soft: oklch(0.96 0.04 160);
+  --allow-fg: oklch(0.42 0.12 160);
+  --allow-border: oklch(0.85 0.07 160);
+  --sidebar-bg: #f3f2ed;
+  --sidebar-border: #e7e4dc;
+  --shadow-sm: 0 1px 0 rgba(17, 24, 39, 0.04), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --card: #ffffff;
+  --card-hover: #fbfaf7;
+  --placeholder: #a3a09a;
+  --ink-fg: #ffffff;
+  --error-fg: #b42318;
+
+  font-family: var(--font-inter, "Inter", ui-sans-serif, system-ui, sans-serif);
+  background: var(--background);
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark: the console's dark palette (app/globals.css `.dark`), so signing in from a dark console
+   does not flash a white page. Only the tokens change; every rule above reads them. */
+.dark .ob-root {
+  --background: oklch(0.18 0.02 265);
+  --foreground: oklch(0.98 0.005 265);
+  --foreground-2: oklch(0.82 0.02 265);
+  --muted: oklch(0.22 0.025 265);
+  --muted-2: oklch(0.31 0.03 265);
+  --muted-foreground: oklch(1 0 0 / 58%);
+  --border: oklch(1 0 0 / 12%);
+  --border-2: oklch(1 0 0 / 18%);
+  --input: oklch(1 0 0 / 18%);
+  --ring: oklch(0.7 0.17 265);
+  --primary: oklch(0.58 0.18 265);
+  --primary-hover: oklch(0.66 0.17 265);
+  --primary-ink: oklch(0.85 0.1 265);
+  --primary-soft: oklch(0.35 0.12 265);
+  --primary-soft-fg: oklch(0.88 0.1 265);
+  --primary-border: oklch(0.45 0.12 265);
+  --ink: oklch(0.98 0.005 265);
+  --ink-fg: oklch(0.18 0.02 265);
+  --allow-soft: oklch(0.32 0.06 160);
+  --allow-fg: oklch(0.82 0.13 160);
+  --allow-border: oklch(0.4 0.09 160);
+  --sidebar-bg: oklch(0.21 0.022 265);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --card: oklch(0.24 0.028 265);
+  --card-hover: oklch(0.27 0.03 265);
+  --placeholder: oklch(1 0 0 / 38%);
+  --error-fg: oklch(0.78 0.15 25);
+  --block-soft: oklch(0.32 0.07 25);
+  --block-fg: oklch(0.78 0.15 25);
+  color-scheme: dark;
+}
+
+/* ---------- base bits ---------- */
+.ob-root .serif { font-family: var(--font-instrument-serif), Georgia, serif; font-weight: 400; font-style: italic; }
+.ob-root .mono { font-family: var(--font-jetbrains-mono), ui-monospace, monospace; }
+
+.ob-root .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 38px; padding: 0 15px; border-radius: 10px;
+  border: 1px solid transparent; font-size: 13.5px; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+  transition: background 140ms, border-color 140ms, color 140ms, box-shadow 140ms;
+}
+.ob-root .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ob-root .btn-primary {
+  background: var(--primary); color: #fff; border-color: transparent;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 4px 12px -4px oklch(0.52 0.18 265 / 0.4);
+}
+.ob-root .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+.ob-root .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ob-root .label { font-size: 12.5px; font-weight: 500; color: var(--foreground); }
+.ob-root .input, .ob-root .select {
+  height: 38px; padding: 0 12px; border: 1px solid var(--input); border-radius: 9px;
+  background: var(--card); color: var(--foreground); outline: none; font-size: 13.5px; width: 100%;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.ob-root .input::placeholder { color: var(--placeholder); }
+.ob-root .input:focus, .ob-root .select:focus { border-color: var(--ring); box-shadow: 0 0 0 3px oklch(0.52 0.18 265 / 0.12); }
+.ob-root .input-with-prefix { display: flex; align-items: center; border: 1px solid var(--input); border-radius: 9px; background: var(--card); height: 38px; overflow: hidden; }
+.ob-root .input-with-prefix .prefix { padding: 0 11px; color: var(--placeholder); font-size: 13px; border-left: 1px solid var(--input); height: 100%; display: grid; place-items: center; background: var(--muted); white-space: nowrap; }
+.ob-root .input-with-prefix input { border: none; outline: none; padding: 0 11px; height: 100%; width: 100%; font-size: 13.5px; background: transparent; }
+.ob-root .field-hint { font-size: 12px; color: var(--muted-foreground); }
+.ob-root .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+.ob-root .choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ob-root .choice {
+  border: 1px solid var(--border); border-radius: 11px; padding: 13px; cursor: pointer;
+  display: flex; gap: 11px; align-items: flex-start; transition: border-color 120ms, box-shadow 120ms;
+  background: var(--card); text-align: left; width: 100%;
+}
+.ob-root .choice:hover { border-color: var(--border-2); }
+.ob-root .choice.sel { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.ob-root .choice .c-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--muted); display: grid; place-items: center; color: var(--foreground-2); flex-shrink: 0; }
+.ob-root .choice.sel .c-ico { background: var(--primary-soft); color: var(--primary-soft-fg); }
+.ob-root .choice .c-name { display: block; font-size: 13px; font-weight: 600; }
+.ob-root .choice .c-sub { display: block; font-size: 11.5px; color: var(--muted-foreground); margin-top: 1px; }
+
+.ob-root .banner {
+  display: flex; gap: 13px; align-items: flex-start; padding: 14px 16px;
+  background: var(--primary-soft); border: 1px solid var(--primary-border); border-radius: 12px;
+  font-size: 13px; color: var(--foreground-2);
+}
+.ob-root .banner .b-ico { flex-shrink: 0; color: var(--primary-soft-fg); margin-top: 1px; }
+.ob-root .banner strong { color: var(--foreground); }
+
+/* The free-trial card that "Size and location" becomes in onboarding (PlacementPicker's `onboarding`
+   prop). Green while the pick gets the trial, like the plan step's trial ribbon; plain once it does not. */
+.ob-root .ob-trial { position: relative; min-width: 0; background: var(--card); border: 1px solid var(--border); border-radius: 12px; transition: border-color 160ms, box-shadow 160ms; }
+.ob-root .ob-trial.on { border-color: var(--allow); box-shadow: 0 0 0 3px var(--allow-soft); margin-top: 6px; }
+.ob-root .ob-trial-card { position: relative; display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 14px; background: none; border: none; text-align: left; cursor: pointer; color: inherit; border-radius: 12px 12px 0 0; }
+.ob-root .ob-trial.on .ob-trial-card { padding-top: 18px; }
+.ob-root .ob-trial-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ob-root .ob-trial-card .c-ico { width: 34px; height: 34px; border-radius: 9px; background: var(--muted); color: var(--foreground-2); display: grid; place-items: center; flex-shrink: 0; }
+.ob-root .ob-trial.on .ob-trial-card .c-ico { background: var(--allow-soft); color: var(--allow-fg); }
+.ob-root .ob-trial-card .c-text { min-width: 0; flex: 1; }
+.ob-root .ob-trial-card .c-name { display: block; font-size: 13.5px; font-weight: 600; color: var(--foreground); }
+.ob-root .ob-trial-card .c-summary { display: block; font-size: 12.5px; color: var(--foreground-2); margin-top: 1px; }
+.ob-root .ob-trial-card .c-sub { display: block; font-size: 12px; color: var(--muted-foreground); margin-top: 4px; line-height: 1.4; }
+.ob-root .ob-trial.on .ob-trial-card .c-sub { color: var(--allow-fg); font-weight: 500; }
+.ob-root .ob-trial-card .c-check { width: 22px; height: 22px; border-radius: 50%; background: var(--allow); color: #fff; display: grid; place-items: center; flex-shrink: 0; }
+.ob-root .ob-trial-actions { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 9px 14px; border-top: 1px solid var(--border); }
+.ob-root .ob-trial-actions button { display: inline-flex; align-items: center; gap: 4px; padding: 0; background: none; border: none; font-size: 12.5px; font-weight: 500; color: var(--primary-ink); cursor: pointer; }
+.ob-root .ob-trial-actions button:hover { text-decoration: underline; }
+.ob-root .ob-trial-actions button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.ob-root .ob-trial-panel { border-top: 1px solid var(--border); padding: 14px; }
+
+/* ---------- shell + rail ---------- */
+.ob-root.ob-shell { display: grid; grid-template-columns: 384px 1fr; min-height: 100vh; }
+.ob-root .ob-rail {
+  background: var(--sidebar-bg); border-right: 1px solid var(--sidebar-border);
+  padding: 30px 34px 28px; display: flex; flex-direction: column;
+  position: sticky; top: 0; height: 100vh;
+}
+.ob-root .ob-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; letter-spacing: -0.01em; }
+.ob-root .ob-brand .mark { width: 30px; height: 30px; }
+.ob-root .ob-rail-lede { margin-top: 34px; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; max-width: 16ch; }
+.ob-root .ob-rail-lede .serif { color: var(--primary-ink); font-weight: 400; }
+
+.ob-root .ob-steps { margin-top: 30px; display: flex; flex-direction: column; }
+.ob-root .ob-step { display: grid; grid-template-columns: 28px 1fr; gap: 13px; position: relative; padding-bottom: 22px; }
+.ob-root .ob-step:last-child { padding-bottom: 0; }
+.ob-root .ob-step::before { content: ""; position: absolute; left: 13.5px; top: 30px; bottom: -4px; width: 1.5px; background: var(--border-2); }
+.ob-root .ob-step:last-child::before { display: none; }
+.ob-root .ob-step.done::before { background: var(--primary); }
+.ob-root .ob-step-dot {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12.5px; font-weight: 600; background: var(--card); color: var(--muted-foreground);
+  border: 1.5px solid var(--border-2); position: relative; z-index: 1;
+  transition: background 200ms, border-color 200ms, color 200ms;
+}
+.ob-root .ob-step.active .ob-step-dot { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.ob-root .ob-step.done .ob-step-dot { background: var(--primary); color: #fff; border-color: var(--primary); }
+.ob-root .ob-step-label { font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--foreground-2); }
+.ob-root .ob-step.active .ob-step-label { color: var(--foreground); }
+.ob-root .ob-step.todo .ob-step-label { color: var(--muted-foreground); font-weight: 500; }
+.ob-root .ob-step-desc { font-size: 12px; color: var(--muted-foreground); margin-top: 1px; }
+
+.ob-root .ob-rail-foot { margin-top: auto; }
+.ob-root .ob-trust { display: flex; flex-direction: column; gap: 10px; padding: 14px 15px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.ob-root .ob-trust-row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--foreground-2); }
+.ob-root .ob-trust-row svg { color: var(--allow-fg); flex-shrink: 0; }
+.ob-root .ob-trust-sep { height: 1px; background: var(--border); }
+.ob-root .ob-rail-legal { margin-top: 16px; font-size: 11.5px; color: var(--muted-foreground); line-height: 1.5; }
+.ob-root .ob-rail-legal a { color: var(--foreground-2); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- right pane ---------- */
+.ob-root .ob-main { overflow-y: auto; height: 100vh; display: flex; flex-direction: column; }
+.ob-root .ob-main-top { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 22px 40px 0; font-size: 13px; color: var(--muted-foreground); }
+.ob-root .ob-main-top a { color: var(--primary); font-weight: 500; }
+.ob-root .ob-main-top a:hover { color: var(--primary-hover); }
+.ob-root .ob-content { width: 100%; max-width: 540px; margin: 0 auto; padding: 40px 40px 48px; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.ob-root .ob-content.wide { max-width: 900px; }
+.ob-root .ob-content.mid { max-width: 680px; }
+@keyframes ob-step-in { from { transform: translateY(9px); } to { transform: none; } }
+@media (prefers-reduced-motion: no-preference) { .ob-root .ob-content { animation: ob-step-in 340ms cubic-bezier(0.22, 0.61, 0.36, 1); } }
+
+.ob-root .ob-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--primary-ink); }
+.ob-root .ob-title { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; margin: 11px 0 8px; }
+.ob-root .ob-title .serif { color: var(--primary-ink); font-weight: 400; }
+.ob-root .ob-sub { font-size: 15px; color: var(--muted-foreground); margin: 0; max-width: 56ch; }
+.ob-root .ob-form { margin-top: 28px; display: flex; flex-direction: column; gap: 18px; }
+
+.ob-root .ob-nav { margin-top: 30px; display: flex; align-items: center; gap: 12px; }
+.ob-root .ob-nav .btn-back { display: inline-flex; align-items: center; gap: 7px; background: none; border: none; cursor: pointer; color: var(--muted-foreground); font-size: 13.5px; font-weight: 500; padding: 6px 4px; }
+.ob-root .ob-nav .btn-back:hover { color: var(--foreground); }
+.ob-root .ob-nav .grow { flex: 1; }
+.ob-root .ob-nav .btn { height: 44px; padding: 0 22px; font-size: 14.5px; }
+.ob-root .ob-nav .btn-primary svg { margin-left: 2px; }
+
+.ob-root .ob-sso-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ob-root .ob-sso { height: 44px; border: 1px solid var(--input); border-radius: 10px; background: var(--card); display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 13.5px; font-weight: 500; color: var(--foreground); cursor: pointer; transition: border-color 140ms, background 140ms; }
+.ob-root .ob-sso:hover { border-color: var(--foreground-2); background: var(--card-hover); }
+.ob-root .ob-sso.full { grid-column: 1 / -1; }
+.ob-root .ob-divider { display: flex; align-items: center; gap: 14px; color: var(--muted-foreground); font-size: 12px; margin: 4px 0; }
+.ob-root .ob-divider::before, .ob-root .ob-divider::after { content: ""; height: 1px; background: var(--border); flex: 1; }
+
+.ob-root .ob-input-affix { position: relative; }
+.ob-root .ob-input-affix .affix-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border-radius: 7px; border: none; background: transparent; display: grid; place-items: center; color: var(--muted-foreground); cursor: pointer; }
+.ob-root .ob-input-affix .affix-btn:hover { background: var(--muted); color: var(--foreground); }
+
+.ob-root .ob-channel-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+/* ---------- plan step ---------- */
+.ob-root .ob-billing-toggle { display: inline-flex; align-self: center; margin: 0 auto; border: 1px solid var(--input); border-radius: 999px; padding: 3px; gap: 2px; background: var(--card); }
+.ob-root .ob-billing-toggle button { height: 32px; padding: 0 16px; border-radius: 999px; border: none; background: transparent; color: var(--muted-foreground); font-weight: 500; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.ob-root .ob-billing-toggle button.active { background: var(--ink); color: var(--ink-fg); font-weight: 600; }
+.ob-root .ob-billing-toggle .save { font-size: 11px; color: var(--allow-fg); font-weight: 600; }
+.ob-root .ob-billing-toggle button.active .save { color: oklch(0.86 0.12 160); }
+
+.ob-root .ob-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 26px; align-items: stretch; }
+.ob-root .ob-plan { position: relative; text-align: left; cursor: pointer; min-width: 0; background: var(--card); border: 1.5px solid var(--border); border-radius: 16px; padding: 20px 18px; display: flex; flex-direction: column; gap: 13px; transition: border-color 160ms, box-shadow 160ms, transform 160ms; }
+.ob-root .ob-plan:hover { border-color: var(--border-2); }
+.ob-root .ob-plan.sel { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.ob-root .ob-plan.enterprise { background: linear-gradient(180deg, var(--card), var(--muted)); }
+.ob-root .ob-plan-ribbon { position: absolute; top: -11px; left: 22px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 600; padding: 4px 11px; border-radius: 999px; letter-spacing: 0.01em; box-shadow: 0 4px 12px -4px oklch(0.52 0.18 265 / 0.5); }
+.ob-root .ob-plan-ribbon.trial { background: var(--allow); box-shadow: 0 4px 12px -4px oklch(0.62 0.13 160 / 0.5); }
+.ob-root .ob-plan-top { display: flex; align-items: flex-start; justify-content: space-between; }
+.ob-root .ob-plan-name { font-size: 14px; font-weight: 600; color: var(--primary-ink); letter-spacing: 0.01em; }
+.ob-root .ob-plan-radio { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--border-2); display: grid; place-items: center; flex-shrink: 0; background: var(--card); transition: border-color 160ms; }
+.ob-root .ob-plan.sel .ob-plan-radio { border-color: var(--primary); background: var(--primary); color: #fff; }
+.ob-root .ob-plan-radio svg { opacity: 0; transition: opacity 120ms; }
+.ob-root .ob-plan.sel .ob-plan-radio svg { opacity: 1; }
+.ob-root .ob-plan-amt { display: flex; align-items: baseline; gap: 5px; }
+.ob-root .ob-plan-amt .n { font-size: 31px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
+.ob-root .ob-plan-amt .per { color: var(--muted-foreground); font-size: 13px; }
+.ob-root .ob-plan-desc { font-size: 13px; color: var(--muted-foreground); margin: -4px 0 0; line-height: 1.45; min-height: 36px; }
+.ob-root .ob-plan-feats { list-style: none; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 9px; }
+.ob-root .ob-plan-feats li { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; color: var(--foreground-2); line-height: 1.4; }
+.ob-root .ob-plan-feats li svg { flex-shrink: 0; color: var(--primary); margin-top: 2px; }
+
+/* ---------- provisioning + done ---------- */
+.ob-root.ob-provision { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; text-align: center; }
+.ob-root.ob-provision > * { max-width: 100%; }
+/* The spinner is one square SVG (track + arc on a shared centre) laid over the shield glyph, both
+   centred in a square grid cell, so the ring is a true circle and cannot drift off the shield. */
+.ob-root .ob-prov-shield { position: relative; display: grid; place-items: center; width: 136px; height: 136px; flex-shrink: 0; margin-bottom: 22px; }
+.ob-root .ob-prov-shield > svg { grid-area: 1 / 1; display: block; }
+.ob-root .ob-prov-glyph { width: 88px; height: 96.8px; overflow: visible; }
+.ob-root .ob-prov-ring { width: 136px; height: 136px; overflow: visible; }
+.ob-root .ob-prov-ring circle { fill: none; stroke-width: 3; }
+.ob-root .ob-prov-ring .track { stroke: var(--primary-soft); }
+.ob-root .ob-prov-ring .arc circle { stroke: var(--primary); stroke-linecap: round; }
+.ob-root .ob-prov-ring .arc { transform-box: fill-box; transform-origin: center; animation: ob-spin 1.1s linear infinite; will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  .ob-root .ob-prov-ring .arc { animation: ob-breathe 2.4s ease-in-out infinite; }
+  .ob-root .ob-prov-spinner { animation-duration: 2.4s; }
+}
+@keyframes ob-breathe { 50% { opacity: 0.35; } }
+@keyframes ob-spin { to { transform: rotate(360deg); } }
+.ob-root .ob-prov-title { font-size: 26px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 11px; }
+.ob-root .ob-prov-title .serif { color: var(--primary-ink); font-weight: 400; }
+.ob-root .ob-prov-sub { font-size: 14.5px; line-height: 1.5; color: var(--muted-foreground); margin: 0 0 30px; width: 100%; max-width: 46ch; text-wrap: pretty; overflow-wrap: anywhere; }
+.ob-root .ob-prov-label { min-width: 0; overflow-wrap: anywhere; }
+.ob-root .ob-prov-list { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.ob-root .ob-prov-item { display: grid; grid-template-columns: 26px 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 11px; font-size: 13.5px; color: var(--muted-foreground); transition: background 200ms, color 200ms; }
+.ob-root .ob-prov-item.active { background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-sm); color: var(--foreground); font-weight: 500; }
+.ob-root .ob-prov-item.done { color: var(--foreground-2); }
+.ob-root .ob-prov-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; }
+.ob-root .ob-prov-item.todo .ob-prov-ico { background: var(--muted-2); color: var(--muted-foreground); }
+.ob-root .ob-prov-item.active .ob-prov-ico { background: var(--primary-soft); color: var(--primary); }
+.ob-root .ob-prov-item.done .ob-prov-ico { background: var(--allow-soft); color: var(--allow-fg); }
+.ob-root .ob-prov-spinner { box-sizing: border-box; flex-shrink: 0; width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--primary-soft); border-top-color: var(--primary); animation: ob-spin 0.7s linear infinite; }
+.ob-root .ob-prov-time { font-family: var(--font-jetbrains-mono), monospace; font-size: 11.5px; color: var(--muted-foreground); }
+.ob-root .ob-prov-bar { width: 100%; max-width: 420px; height: 6px; border-radius: 999px; background: var(--muted-2); overflow: hidden; margin-top: 26px; }
+.ob-root .ob-prov-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--primary); transition: width 400ms cubic-bezier(0.4, 0, 0.2, 1); }
+.ob-root .ob-prov-foot { margin-top: 14px; max-width: 420px; font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+.ob-root.ob-done { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; text-align: center; }
+.ob-root .ob-done-check { width: 76px; height: 76px; border-radius: 50%; background: var(--allow-soft); border: 1.5px solid var(--allow-border); display: grid; place-items: center; color: var(--allow-fg); margin-bottom: 26px; }
+@media (prefers-reduced-motion: no-preference) { .ob-root .ob-done-check { animation: ob-pop 480ms cubic-bezier(0.34, 1.56, 0.64, 1); } }
+@keyframes ob-pop { from { transform: scale(0.6); } to { transform: scale(1); } }
+.ob-root .ob-done-title { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.2; margin: 0 0 12px; }
+.ob-root .ob-done-title .serif { color: var(--primary-ink); font-weight: 400; }
+.ob-root .ob-done-sub { font-size: 15px; color: var(--muted-foreground); margin: 0 0 8px; max-width: 46ch; }
+.ob-root .ob-done-handle { font-family: var(--font-jetbrains-mono), monospace; font-size: 13px; color: var(--primary-ink); background: var(--primary-soft); border: 1px solid var(--primary-border); padding: 5px 12px; border-radius: 999px; margin: 6px 0 28px; }
+/* The template's to-do list under the button (TemplateTodoList, a console component). This screen
+   is always light, so the console tokens the list uses are set to this screen's own here. */
+.ob-root .ob-done-after { width: 100%; margin-top: 16px; display: flex; flex-direction: column; align-items: center; }
+.ob-root .ob-prov-todo { width: 100%; max-width: 420px; margin-top: 14px; padding: 16px 14px 0; border-top: 1px solid var(--border); text-align: left; --ink-2: var(--foreground-2); --bg-2: var(--muted-2); --line: var(--border-2); --brand-soft-fg: var(--primary-soft-fg); }
+.ob-root .ob-prov-todo-title { font-size: 13.5px; font-weight: 600; color: var(--foreground); }
+.ob-root .ob-redirect { margin-top: 18px; font-size: 12.5px; color: var(--muted-foreground); display: flex; align-items: center; gap: 8px; }
+
+@media (max-width: 900px) {
+  .ob-root.ob-shell { grid-template-columns: 1fr; }
+  .ob-root .ob-rail { display: none; }
+  .ob-root .ob-plans { grid-template-columns: 1fr; }
+}
+
+/* Real provisioning progress (the current Ansible task under the active step; a failed step). */
+.ob-root .ob-prov-item.failed { background: var(--card); border: 1px solid var(--border); color: var(--foreground); font-weight: 500; }
+.ob-root .ob-prov-item.failed .ob-prov-ico { background: var(--block-soft, #fde8e8); color: var(--block-fg, #b42318); }
+.ob-root .ob-prov-detail { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 400; color: var(--muted-foreground); font-family: var(--font-jetbrains-mono), monospace; }
+.ob-root .ob-link { color: var(--primary); text-decoration: underline; }
+
+/* Recovery-key step (OnboardingRecoveryKeyStep). Amber for "shown once", the allow green for a key
+   that is already saved; the rest reuses the form tokens above. */
+.ob-root .btn-outline { background: var(--card); color: var(--foreground); border-color: var(--border-2); height: 34px; padding: 0 12px; font-size: 13px; }
+.ob-root .btn-outline:hover:not(:disabled) { background: var(--muted); }
+.ob-root .ob-rk-key {
+  display: block; word-break: break-all; font-family: var(--font-jetbrains-mono), ui-monospace, monospace; font-size: 13px; line-height: 1.6;
+  color: var(--foreground); background: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+}
+.ob-root .ob-rk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+/* The key on the left, what it is for on the right; one column on a phone, the key first. */
+.ob-root .ob-rk-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.ob-root .ob-rk-keycol { min-width: 0; }
+.ob-root .ob-rk-facts { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5; color: var(--foreground-2); }
+.ob-root .ob-rk-facts strong { display: block; color: var(--foreground); font-size: 13px; margin-bottom: 2px; }
+.ob-root .ob-rk-facts p { margin: 0; }
+.ob-root .ob-rk-facts ul { margin: 0; padding-left: 18px; list-style: disc; }
+.ob-root .ob-rk-facts li + li { margin-top: 2px; }
+@media (max-width: 600px) {
+  .ob-root .ob-rk-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .ob-root .ob-rk-actions .btn { flex: 1 1 0; justify-content: center; }
+}
+.ob-root .ob-rk-warn {
+  display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.5; border-radius: 11px; padding: 12px 14px;
+  background: oklch(0.975 0.03 70); border: 1px solid oklch(0.88 0.07 70); color: oklch(0.42 0.1 55);
+}
+.ob-root .ob-rk-warn svg { flex-shrink: 0; margin-top: 2px; }
+.ob-root .ob-rk-warn strong { color: oklch(0.36 0.1 50); }
+.ob-root .ob-rk-saved {
+  display: flex; gap: 12px; align-items: flex-start; font-size: 13.5px; line-height: 1.55; border-radius: 12px; padding: 14px 16px;
+  background: var(--allow-soft); border: 1px solid var(--allow-border); color: var(--foreground-2);
+}
+.ob-root .ob-rk-saved .b-ico { flex-shrink: 0; color: var(--allow-fg); margin-top: 1px; }
+.ob-root .ob-rk-saved strong { color: var(--foreground); }
+.ob-root .ob-rk-making { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 13.5px; padding: 18px 0; }
+.ob-root .ob-rk-error { color: var(--block-fg, #b42318); font-size: 13px; margin: 0; }
+@media (max-width: 600px) {
+  .ob-root .ob-content { padding: 28px 16px 36px; }
+  .ob-root.ob-provision, .ob-root.ob-done { padding: 32px 16px; }
+  .ob-root .ob-prov-title { font-size: 23px; }
+  .ob-root .ob-prov-item { padding: 11px 12px; gap: 10px; }
+}
+.dark .ob-root .ob-rk-warn { background: oklch(0.3 0.05 70); border-color: oklch(0.42 0.08 70); color: oklch(0.86 0.1 75); }
+.dark .ob-root .ob-rk-warn strong { color: oklch(0.92 0.08 75); }
+
+/* ---------- sign-in pages (AuthShell) ---------- */
+/* The brand in the top bar, for widths where the rail is hidden. */
+.ob-root .ob-main-top .ob-top-end { text-align: right; }
+.ob-root .ob-mobile-brand { display: none; margin-right: auto; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; color: var(--foreground); }
+.ob-root .ob-mobile-brand .mark { width: 24px; height: 24px; }
+.ob-root .ob-content.narrow { max-width: 480px; }
+
+/* What the rail says on a sign-in page, where there are no steps to list. */
+.ob-root .ob-rail-points { margin-top: 30px; display: flex; flex-direction: column; gap: 16px; }
+.ob-root .ob-rail-point { display: grid; grid-template-columns: 28px 1fr; gap: 13px; align-items: start; }
+.ob-root .ob-rail-point-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--border); color: var(--primary-ink); }
+.ob-root .ob-rail-point-title { font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--foreground); }
+.ob-root .ob-rail-point-desc { font-size: 12px; color: var(--muted-foreground); margin-top: 1px; line-height: 1.45; }
+
+/* A whole-width primary or outline button inside a form. */
+.ob-root .btn-block { width: 100%; height: 44px; font-size: 14.5px; }
+.ob-root .btn-quiet { background: var(--card); color: var(--foreground); border-color: var(--input); }
+.ob-root .btn-quiet:hover:not(:disabled) { border-color: var(--foreground-2); background: var(--card-hover); }
+
+/* Sign-in link / password switch. */
+.ob-root .ob-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid var(--input); border-radius: 11px; background: var(--muted); }
+.ob-root .ob-tabs button { height: 34px; border: none; border-radius: 8px; background: transparent; color: var(--muted-foreground); font-size: 13px; font-weight: 500; cursor: pointer; }
+.ob-root .ob-tabs button[aria-selected="true"] { background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); }
+
+.ob-root .ob-error { color: var(--error-fg); font-size: 13px; margin: 0; line-height: 1.45; }
+.ob-root .ob-notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; background: var(--allow-soft); border: 1px solid var(--allow-border); color: var(--foreground-2); }
+.ob-root .ob-notice svg { flex-shrink: 0; color: var(--allow-fg); margin-top: 2px; }
+.ob-root .ob-notice strong { color: var(--foreground); }
+.ob-root .ob-notice.error { background: var(--block-soft, #fde8e8); border-color: color-mix(in oklab, var(--error-fg) 35%, transparent); }
+.ob-root .ob-notice.error svg { color: var(--error-fg); }
+.ob-root .ob-textlink { background: none; border: none; padding: 0; color: var(--primary); font: inherit; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ob-root .ob-textlink:hover { color: var(--primary-hover); }
+.dark .ob-root .ob-main-top a, .dark .ob-root .ob-textlink { color: var(--primary-ink); }
+.ob-root .ob-fine { font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); margin: 0; }
+
+/* A card of content on a sign-in page (the MCP consent and organization picker, an invitation). */
+.ob-root .ob-card { width: 100%; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: var(--shadow-sm); overflow: hidden; }
+
+@media (max-width: 900px) {
+  .ob-root .ob-mobile-brand { display: flex; }
+}
+@media (max-width: 600px) {
+  .ob-root .ob-main-top { padding: 18px 16px 0; font-size: 12.5px; gap: 10px; }
+  .ob-root .ob-title { font-size: 26px; }
+  .ob-root .ob-sso-grid { grid-template-columns: 1fr; }
+  .ob-root .ob-hide-sm { display: none; }
+}
+
+/* What a proof of the address removes, and what stays (`WaysInList`). */
+.ob-root .ob-list { list-style: disc; margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.5; color: var(--foreground-2); }
+.ob-root .ob-list li { overflow-wrap: anywhere; }
+.ob-root .ob-section-label { font-size: 12.5px; font-weight: 600; color: var(--foreground); margin: 0 0 6px; }

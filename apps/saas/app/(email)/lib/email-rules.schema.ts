@@ -1,0 +1,1 @@
+export { DEFAULT_RULES, emailChange, type EmailChange, emailChangeId, emailChangeInput, emailConfirm, type EmailMailbox, emailRules, type EmailRules, emailRulesSnapshot, type EmailRulesSnapshot, LIMITS, MAX_RECIPIENTS, type OutboundMode, type RequireAuth, ruleEntry, type RuleEntry, setAgentOutboundInput } from "@controlclaw/console-ui/lib/email-rules-schema";

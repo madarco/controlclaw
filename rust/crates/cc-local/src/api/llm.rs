@@ -165,7 +165,26 @@ pub fn routes() -> Vec<Route> {
             "Remove a provider's key",
             |c, _| async move { remove(&c).await },
         ),
+        Route::write::<super::NoBody, CommandAnswer, _, _>(
+            Method::POST,
+            "/api/llm/keys/:provider/check",
+            TAG,
+            "Check a provider's key now: the firewall makes one request with it that changes nothing",
+            |c, _| async move { check(&c).await },
+        ),
     ]
+}
+
+/// `llm.check`: what the provider answered is in the answer's `data` (`{known, result, httpStatus?,
+/// message?}`). Changes nothing here.
+async fn check(c: &Ctx) -> Result {
+    let Some(p) = provider(c.param("provider")) else {
+        return Err(Reply::not_found("Provider"));
+    };
+    let Some((id, _)) = existing(&c.db, p.id)? else {
+        return Err(Reply::not_found("Key"));
+    };
+    Ok(c.command("llm.check", json!({"credentialId": id})).await?.reply())
 }
 
 #[derive(Serialize, JsonSchema)]

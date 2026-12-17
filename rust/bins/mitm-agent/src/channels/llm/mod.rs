@@ -9,6 +9,7 @@
 //!   llm.confirm  { changeId, code }
 //!   llm.cancel   { changeId }
 //!   llm.push     { vmId, name, hostname, refresh?, embeddings?, providerBlocks? }
+//!   llm.check    { credentialId }
 //!
 //! What reaches an agent box is one `POST /llm/apply` with the whole desired state for that box.
 //! An agent has two slots, `primary` and `secondary`; a proposal names one credential and the slot
@@ -16,13 +17,15 @@
 //!
 //! No lock is held across an await: each step reads or changes the store under a short lock and
 //! saves, so two commands interleave between their awaits as they do in the TS, and an agent that
-//! is slow to answer holds up no other command and no token refresh.
+//! is slow to answer holds up no other command and no token refresh. The one exception is
+//! `llm.check`, which runs one check at a time (`checks`) and never holds the store's lock.
 
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub mod verify;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -40,6 +43,21 @@ use crate::contracts::{CodeRequest, ConsentCodes, Verify};
 
 pub const REFRESH_AHEAD_MS: i64 = 15 * 60_000;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `llm.check` waits for the provider.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the sync after a credential change may take before a refresh or check goes on without it.
+const SYNC_BOUND: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(60)
+};
+/// How long a check's answer stands. A check of the same credential within it, with the same secret
+/// and state, gets that answer back and nothing is sent to the provider: an agent asking again and
+/// again (`model_check` on its MCP) cannot turn checks into a stream of refreshes.
+pub const CHECK_REUSE_MS: i64 = 60_000;
+/// What a ChatGPT sign-in's check asks, with the current access token: the plan's usage, which
+/// OpenClaw reads the same way (`fetchCodexUsage`). It needs a live token and changes nothing.
+pub const CHATGPT_PROBE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 /// One pending change per organization (`SCOPE = "org"` in its own `ConsentCodes`). The shared
 /// codes instance keys by scope, so this module's is its own.
 pub const SCOPE: &str = "llm:org";
@@ -47,12 +65,20 @@ pub const SCOPE: &str = "llm:org";
 pub const CODE_SUBJECT: &str = "your organization's model providers";
 
 /// The OAuth refresh call: a form POST, the status and the JSON body (`{}` when not JSON). An
-/// error is a network failure or a timeout, with its message.
+/// error is a network failure or a timeout, with its message. `get` is `llm.check`'s one request
+/// to a provider with a key, answered the same way.
 pub trait TokenFetch: Send + Sync {
     fn post_form(
         &self,
         url: &str,
         form: Vec<(String, String)>,
+        timeout: Duration,
+    ) -> BoxFuture<Result<(u16, Value), String>>;
+
+    fn get(
+        &self,
+        url: &str,
+        headers: Vec<(String, String)>,
         timeout: Duration,
     ) -> BoxFuture<Result<(u16, Value), String>>;
 }
@@ -73,6 +99,30 @@ impl TokenFetch for ReqwestFetch {
             .header("accept", "application/json")
             .body(form_encode(&form))
             .timeout(timeout);
+        Box::pin(async move {
+            let res = req.send().await.map_err(|e| {
+                if e.is_timeout() {
+                    "This operation was aborted".to_string()
+                } else {
+                    "fetch failed".to_string()
+                }
+            })?;
+            let status = res.status().as_u16();
+            let body = res.json::<Value>().await.unwrap_or_else(|_| json!({}));
+            Ok((status, body))
+        })
+    }
+
+    fn get(
+        &self,
+        url: &str,
+        headers: Vec<(String, String)>,
+        timeout: Duration,
+    ) -> BoxFuture<Result<(u16, Value), String>> {
+        let mut req = self.0.get(url).header("accept", "application/json").timeout(timeout);
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
         Box::pin(async move {
             let res = req.send().await.map_err(|e| {
                 if e.is_timeout() {
@@ -560,6 +610,15 @@ pub struct Llm {
     sent_via: Mutex<Option<(String, String)>>,
     /// A refresh is running.
     refreshing: std::sync::atomic::AtomicBool,
+    /// `llm.check`: held for a whole check, so checks run one at a time and a second check of a
+    /// credential waits for the first and takes its answer. Each credential's last answer.
+    checks: tokio::sync::Mutex<HashMap<String, CheckMemo>>,
+    /// The timed check (`verify_due`): when each credential was last checked; missing is due.
+    checked: Mutex<HashMap<String, i64>>,
+    /// Keys a timed check found refused once, waiting for the second check that decides.
+    refused_once: Mutex<HashSet<String>>,
+    /// A timed pass is running.
+    verifying: std::sync::atomic::AtomicBool,
     /// False when the store on disk would not parse: it is never written over.
     writable: bool,
 }
@@ -574,6 +633,10 @@ impl Llm {
             reports: Mutex::new(Vec::new()),
             sent_via: Mutex::new(None),
             refreshing: std::sync::atomic::AtomicBool::new(false),
+            checks: tokio::sync::Mutex::new(HashMap::new()),
+            checked: Mutex::new(HashMap::new()),
+            refused_once: Mutex::new(HashSet::new()),
+            verifying: std::sync::atomic::AtomicBool::new(false),
             writable,
         })
     }
@@ -616,8 +679,21 @@ impl Llm {
         Ok(())
     }
 
+    /// The proxy and the boxes are told (a sync). Bounded: it runs after a refresh has saved the
+    /// rotated tokens, inside the refresh and check passes whose `refreshing` / `verifying` flag holds
+    /// off the next pass and a person's Check, so one that never returns would stop every refresh
+    /// after it and let the sign-ins expire (T-famfix review). The next sync picks up what this one
+    /// did not finish.
     async fn credentials_changed(&self) {
-        (self.opts.on_credentials_changed)().await;
+        if tokio::time::timeout(SYNC_BOUND, (self.opts.on_credentials_changed)())
+            .await
+            .is_err()
+        {
+            tracing::error!(
+                "[llm] the sync after a credential change did not finish in {} s; going on without it",
+                SYNC_BOUND.as_secs()
+            );
+        }
     }
 
     /// Proxy credential entries: one per agent binding, swapped only on that agent's traffic, and
@@ -1120,26 +1196,39 @@ impl Llm {
         remove: &[Value],
         timeout: Option<Duration>,
     ) -> Result<Vec<PushFailure>, String> {
-        let mut failed = Vec::new();
-        for vm_id in vm_ids {
-            let (body, host) = {
-                let st = self.st();
-                (
-                    Self::apply_body_of(&st, self.opts.plain_keys, vm_id, remove),
-                    st.agents.get(vm_id).and_then(|a| a.hostname.clone()),
-                )
-            };
-            let result = match host {
+        // Every push gets the push budget: the box's `/llm/apply` spends up to 80 s of it, and
+        // a call cut off at 25 s left an agent's OpenClaw stopped mid-write (T-famfix). The
+        // agents are pushed at the same time, so several of them still take one budget.
+        let timeout = Some(timeout.unwrap_or(Duration::from_millis(LLM_PUSH_MS)));
+        let bodies: Vec<(String, Value, Option<String>)> = {
+            let st = self.st();
+            vm_ids
+                .iter()
+                .map(|vm_id| {
+                    (
+                        vm_id.clone(),
+                        Self::apply_body_of(&st, self.opts.plain_keys, vm_id, remove),
+                        st.agents.get(vm_id).and_then(|a| a.hostname.clone()),
+                    )
+                })
+                .collect()
+        };
+        let calls = bodies.iter().map(|(vm_id, body, host)| async move {
+            match host {
                 None => Err(AgentError::new("This agent has no hostname yet.")),
                 Some(h) => {
                     self.opts
                         .agent
-                        .post(&Target::new(vm_id, &h), "/llm/apply", body.clone(), timeout)
+                        .post(&Target::new(vm_id, h), "/llm/apply", body.clone(), timeout)
                         .await
                 }
-            };
+            }
+        });
+        let results = futures_util::future::join_all(calls).await;
+        let mut failed = Vec::new();
+        for ((vm_id, body, _), result) in bodies.iter().zip(results) {
             match result {
-                Ok(_) => remember_pushed(&mut self.st(), vm_id, &body),
+                Ok(_) => remember_pushed(&mut self.st(), vm_id, body),
                 // A box that never answered may still have applied it.
                 Err(e) => failed.push(PushFailure::from_error(vm_id, &e)),
             }
@@ -1222,6 +1311,7 @@ impl Llm {
                     memory: p.memory.clone(),
                     secret: secret.clone(),
                     failed: None,
+                    failed_by: None,
                     updated_at: cc_crypto::store_health::iso_from_millis(self.now()),
                     extra: Map::new(),
                 };
@@ -1245,6 +1335,8 @@ impl Llm {
                     targets
                 };
                 self.credentials_changed().await;
+                // A new sign-in or key is checked on the timer's next pass (a minute), not in 20.
+                self.check_soon(&p.credential_id);
                 let failed = self.push_agents(&targets, &[], None).await?;
                 out.insert("mode".into(), json!(mode));
                 out.insert("applied".into(), applied_of(&targets, &failed));
@@ -1459,7 +1551,7 @@ impl Llm {
             let reason = s(body.get("error_description"))
                 .or_else(|| s(body.get("error")))
                 .unwrap_or_else(|| format!("HTTP {status}"));
-            if (400..500).contains(&status) {
+            if refresh_token_dead(status, body) {
                 // The refresh token is gone (revoked, reused, expired): only a new login helps.
                 let failed = format!("Token refresh refused: {reason}. Connect the account again.");
                 if let Some(c) = st.credentials.get_mut(id) {
@@ -1492,6 +1584,9 @@ impl Llm {
             .to_string();
         let now = self.now();
         if let Some(c) = st.credentials.get_mut(id) {
+            // Only `llm.check` refreshes a failed sign-in: the provider took it again.
+            c.failed = None;
+            c.failed_by = None;
             c.secret.insert("access".into(), json!(access));
             c.secret.insert("refresh".into(), json!(rotated));
             c.secret
@@ -1504,6 +1599,531 @@ impl Llm {
         );
         true
     }
+
+    // ---- check ----
+
+    /// `llm.check {credentialId}`: try one credential at its provider now. A key or a token is
+    /// tried with one request that needs it and changes nothing (the provider's model list, or its
+    /// key or credit endpoint). A sign-in that is not failed and not due for a refresh is tried the
+    /// same way with its access token ([`sign_in_probe`]); only one that is expired, failed, or whose
+    /// access token the provider no longer takes is refreshed, since a refresh rotates the refresh
+    /// token and is the one call here that can lose a sign-in.
+    ///
+    /// The answer is in `data`: `known`, and `result` = `ok` | `limited` | `refused` | `unverified`
+    /// | `error` | `unreachable` | `unchecked` (`unknown` when `known` is false), with the provider's
+    /// HTTP status and message when it answered. A refresh the provider refuses marks the sign-in
+    /// failed and is reported as a timed refresh would be; one it accepts again is no longer failed.
+    /// A key's state here does not change: the check only says what the provider answered.
+    ///
+    /// One check at a time, and an answer stands for [`CHECK_REUSE_MS`] while the credential's
+    /// secret and state are what they were.
+    pub async fn check(&self, payload: Map<String, Value>) -> Result<CommandOutcome, String> {
+        let id = s(payload.get("credentialId")).ok_or("credentialId is required")?;
+        let mut memos = self.checks.lock().await;
+        let cred = self.st().credentials.get(&id).cloned();
+        let Some(c) = cred else {
+            return Ok(check_outcome(false, "unknown", None, None));
+        };
+        let now = self.now();
+        if let Some(m) = memos.get(&id)
+            && now - m.at < CHECK_REUSE_MS
+            && m.fingerprint == check_fingerprint(&c)
+        {
+            return Ok(m.outcome.clone());
+        }
+        let (outcome, changed) = if c.kind == "oauth" {
+            self.check_sign_in(&id, &c).await
+        } else {
+            (self.check_key(&c).await, false)
+        };
+        // Against the credential as the check left it: a refresh that worked rotated the secret. An
+        // error the provider did not send (a timed refresh was running) asked nobody: not kept.
+        let after = self.st().credentials.get(&id).map(check_fingerprint);
+        let asked = outcome
+            .data
+            .as_ref()
+            .is_some_and(|d| d.get("result") != Some(&json!("error")) || d.contains_key("httpStatus"));
+        if let Some(fingerprint) = after.filter(|_| asked) {
+            memos.insert(
+                id.clone(),
+                CheckMemo {
+                    at: now,
+                    fingerprint,
+                    outcome: outcome.clone(),
+                },
+            );
+        }
+        drop(memos);
+        if changed {
+            self.credentials_changed().await;
+        }
+        Ok(outcome)
+    }
+
+    /// A key's or a token's check: [`check_request`], judged by [`classify_check`].
+    async fn check_key(&self, c: &StoredCredential) -> CommandOutcome {
+        let Some((url, headers)) = check_request(c) else {
+            return check_outcome(true, "unchecked", None, None);
+        };
+        let secret = secret_value(&c.secret);
+        match self.opts.fetch.get(&url, headers, CHECK_TIMEOUT).await {
+            Ok((status, body)) => check_outcome(
+                true,
+                classify_check(status, &body),
+                Some(status),
+                provider_message(&body, &secret),
+            ),
+            Err(e) => check_outcome(true, "unreachable", None, Some(e)),
+        }
+    }
+
+    /// A sign-in's check. True with it when the credential changed (a refresh was taken).
+    async fn check_sign_in(&self, id: &str, c: &StoredCredential) -> (CommandOutcome, bool) {
+        let expires = c.secret.get("expires").and_then(Value::as_f64).unwrap_or(0.0);
+        let due = c.failed.is_some() || expires - self.now() as f64 <= REFRESH_AHEAD_MS as f64;
+        if !due {
+            let Some((url, headers)) = sign_in_probe(c) else {
+                return (check_outcome(true, "unchecked", None, None), false);
+            };
+            let access = c.secret.get("access").and_then(Value::as_str).unwrap_or("").to_string();
+            match self.opts.fetch.get(&url, headers, CHECK_TIMEOUT).await {
+                Ok((status, _)) if (200..300).contains(&status) => {
+                    return (check_outcome(true, "ok", Some(status), None), false);
+                }
+                // The access token was refused before its time: the refresh below says whether the
+                // sign-in still works.
+                Ok((401, _)) => {}
+                // A 403 here can be the account, or a guard in front of the site: not a verdict.
+                Ok((403, body)) => {
+                    return (
+                        check_outcome(true, "unverified", Some(403), provider_message(&body, &access)),
+                        false,
+                    );
+                }
+                Ok((status, body)) => {
+                    return (
+                        check_outcome(true, "error", Some(status), provider_message(&body, &access)),
+                        false,
+                    );
+                }
+                Err(e) => return (check_outcome(true, "unreachable", None, Some(e)), false),
+            }
+        }
+        self.check_by_refresh(id, c).await
+    }
+
+    /// One refresh, taken exactly as a timed one is ([`Self::take_refresh`]).
+    async fn check_by_refresh(&self, id: &str, c: &StoredCredential) -> (CommandOutcome, bool) {
+        let refresh = c.secret.get("refresh").and_then(Value::as_str).map(str::to_string);
+        let (Some(oauth), Some(refresh)) = (c.oauth.clone(), refresh) else {
+            return (check_outcome(true, "unchecked", None, None), false);
+        };
+        // Never two refreshes of one token at once: the provider rotates it, and the second call
+        // would present a token that is already spent.
+        if self.refreshing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return (
+                check_outcome(
+                    true,
+                    "error",
+                    None,
+                    Some("Your firewall is refreshing this sign-in. Check again in a moment.".into()),
+                ),
+                false,
+            );
+        }
+        struct Clear<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _clear = Clear(&self.refreshing);
+        let mut form = vec![
+            ("grant_type".to_string(), "refresh_token".to_string()),
+            ("refresh_token".to_string(), refresh.clone()),
+            ("client_id".to_string(), oauth.client_id.clone()),
+        ];
+        if let Some(secret) = oauth.client_secret.as_ref().filter(|s| !s.is_empty()) {
+            form.push(("client_secret".to_string(), secret.clone()));
+        }
+        let (status, body) = match self
+            .opts
+            .fetch
+            .post_form(&oauth.token_endpoint, form, REFRESH_TIMEOUT)
+            .await
+        {
+            Ok(answer) => answer,
+            Err(e) => return (check_outcome(true, "unreachable", None, Some(e)), false),
+        };
+        let taken = {
+            let mut st = self.st();
+            let current = st
+                .credentials
+                .get(id)
+                .and_then(|c| c.secret.get("refresh"))
+                .and_then(Value::as_str);
+            if current != Some(refresh.as_str()) {
+                None // replaced or removed while the call ran
+            } else {
+                let changed = self.take_refresh(&mut st, id, &c.provider, &refresh, status, &body);
+                if changed && let Err(e) = self.save(&st) {
+                    tracing::error!("[llm] checked sign-in not saved: {e}");
+                }
+                Some((changed, st.credentials.get(id).and_then(|c| c.failed.clone())))
+            }
+        };
+        let Some((changed, failed)) = taken else {
+            return (
+                check_outcome(
+                    true,
+                    "error",
+                    None,
+                    Some("The sign-in changed during the check. Check again.".into()),
+                ),
+                false,
+            );
+        };
+        let ok = (200..300).contains(&status) && body.get("access_token").and_then(Value::as_str).is_some();
+        let outcome = if ok {
+            check_outcome(true, "ok", Some(status), None)
+        } else if refresh_token_dead(status, &body) {
+            check_outcome(true, "refused", Some(status), failed)
+        } else {
+            // Busy or down (429, 5xx, a page in front of the endpoint): the sign-in stays as it was.
+            check_outcome(true, "error", Some(status), provider_message(&body, &refresh))
+        };
+        (outcome, changed)
+    }
+
+    // ---- the timed check (T-famfix) ----
+
+    /// Check this credential on the timer's next pass.
+    pub fn check_soon(&self, id: &str) {
+        self.checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        // A new key or sign-in starts with no refusal against it.
+        self.refused_once.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+
+    /// The proxy saw a provider refuse a credential swapped on `host` (the shipped traffic's
+    /// `model_error: auth`): its credentials are checked on the next pass, at most once every
+    /// [`CHECK_AGAIN_MS`], however many refusals there are.
+    pub fn refused_on(&self, host: &str) {
+        let now = self.now();
+        let ids: Vec<String> = self
+            .snapshot()
+            .credentials
+            .iter()
+            .filter(|(_, c)| c.swap.match_domain.eq_ignore_ascii_case(host))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let once = self.refused_once.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut checked = self.checked.lock().unwrap_or_else(|e| e.into_inner());
+        for id in ids {
+            // A key waiting for the check that decides keeps its spacing (RECHECK_MS).
+            if once.contains(&id) {
+                continue;
+            }
+            if checked.get(&id).is_some_and(|at| now - at >= CHECK_AGAIN_MS) {
+                checked.remove(&id);
+            }
+        }
+    }
+
+    /// Every credential not checked in [`CHECK_EVERY_MS`] goes through `llm.check` ([`Self::check`]),
+    /// as a person's Check would: the same request, the same 60 s answer, one check at a time. A
+    /// sign-in is judged there (only a dead refresh token fails it). A key the provider refuses
+    /// twice in a row, [`RECHECK_MS`] apart, is marked failed here, which a person's Check does not
+    /// do, and a later `ok` clears it: one refusal can be the provider's own hiccup, and failing a
+    /// key moves the organization's default off it. Called on the refresh timer. The included AI is
+    /// not checked.
+    pub async fn verify_due(&self) {
+        if self.verifying.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        struct Clear<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _clear = Clear(&self.verifying);
+        let now = self.now();
+        let due: Vec<String> = {
+            let st = self.snapshot();
+            let checked = self.checked.lock().unwrap_or_else(|e| e.into_inner());
+            st.credentials
+                .iter()
+                .filter(|(id, c)| {
+                    !c.is_included()
+                        // A sign-in whose refresh token is dead: only a new sign-in helps.
+                        && !(c.kind == "oauth" && c.failed.is_some())
+                        && checked.get(*id).is_none_or(|at| now - at >= CHECK_EVERY_MS)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in due {
+            self.checked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.clone(), self.now());
+            // What was checked: a key replaced while the check ran (same id, new secret) must not
+            // take the old key's answer.
+            let Some(before) = self.snapshot().credentials.get(&id).map(check_fingerprint) else {
+                continue;
+            };
+            let mut payload = Map::new();
+            payload.insert("credentialId".into(), json!(id));
+            let Ok(outcome) = self.check(payload).await else {
+                continue;
+            };
+            let data = outcome.data.unwrap_or_default();
+            let result = data.get("result").and_then(Value::as_str).unwrap_or("");
+            let message = data.get("message").and_then(Value::as_str).unwrap_or("");
+            if self.settle_key_check(&id, before, result, message).await {
+                // The decisive second check must ask the provider, not get this answer back.
+                self.checks.lock().await.remove(&id);
+            }
+        }
+    }
+
+    /// A key's timed check onto the key: `refused` marks it failed and reports it, `ok` clears a
+    /// failure an earlier check set. A sign-in's state is `llm.check`'s, and nothing else is a verdict.
+    /// True when this was a key's first refusal, which waits for a second check.
+    async fn settle_key_check(&self, id: &str, checked: u64, result: &str, message: &str) -> bool {
+        let changed = {
+            let mut st = self.st();
+            let Some(c) = st.credentials.get_mut(id) else {
+                return false;
+            };
+            if c.kind == "oauth" {
+                return false;
+            }
+            if check_fingerprint(c) != checked {
+                // Replaced while the check ran: neither answer is about the key it holds now.
+                self.refused_once.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+                return false;
+            }
+            let domain = c.swap.match_domain.clone();
+            let refused = result == "refused" && !verify::scope_only(message);
+            {
+                let mut once = self.refused_once.lock().unwrap_or_else(|e| e.into_inner());
+                if !refused {
+                    // `ok` ends a run of refusals; an error or a rate limit says nothing either way.
+                    if result == "ok" {
+                        once.remove(id);
+                    }
+                } else if c.failed.is_none() && once.insert(id.to_string()) {
+                    // The first: asked again in RECHECK_MS (past llm.check's 60 s answer).
+                    let due = self.now() - CHECK_EVERY_MS + RECHECK_MS;
+                    self.checked
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(id.to_string(), due);
+                    tracing::info!(
+                        "[llm] {} refused the key on the firewall's check; asking again before saying so",
+                        verify::provider_name(&domain)
+                    );
+                    return true;
+                } else {
+                    once.remove(id);
+                }
+            }
+            match result {
+                "refused" if refused && c.failed.is_none() => {
+                    let text = verify::refused_message(&domain);
+                    c.failed = Some(text.clone());
+                    c.failed_by = Some("check".into());
+                    tracing::warn!(
+                        "[llm] {} refused the key on the firewall's check",
+                        verify::provider_name(&domain)
+                    );
+                    self.report(id, false, text);
+                }
+                "ok" if c.failed_by.as_deref() == Some("check") => {
+                    c.failed = None;
+                    c.failed_by = None;
+                    tracing::info!("[llm] the {} key works again", verify::provider_name(&domain));
+                    self.report(id, true, String::new());
+                }
+                _ => return false,
+            }
+            if let Err(e) = self.save(&st) {
+                tracing::error!("[llm] the check's result was not saved: {e}");
+            }
+            true
+        };
+        if changed {
+            self.credentials_changed().await;
+        }
+        false
+    }
+
+    /// A report the beat carries to the console (`llm.refresh:<id>`), as a refused refresh's is:
+    /// the key stopped working (`ok` false, with what the console shows), or works again.
+    fn report(&self, id: &str, ok: bool, message: String) {
+        let mut data = Map::new();
+        data.insert("credentialId".into(), json!(id));
+        self.reports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(CommandResult {
+                command_id: format!("llm.refresh:{id}"),
+                ok,
+                status: if ok { "applied" } else { "failed" }.into(),
+                message,
+                data: Some(data),
+            });
+    }
+}
+
+/// How often each credential is checked by the timer: every 20 minutes, at most 72 free calls a
+/// day per credential.
+pub const CHECK_EVERY_MS: i64 = 20 * 60_000;
+/// After a refusal the proxy saw: checked again no sooner than this.
+pub const CHECK_AGAIN_MS: i64 = 2 * 60_000;
+/// After a key's first refusal on the timed check: the second check, which decides, comes this long
+/// after. Longer than `llm.check`'s 60 s answer, so it really asks again.
+pub const RECHECK_MS: i64 = 90_000;
+
+/// A check's answer, kept for [`CHECK_REUSE_MS`].
+struct CheckMemo {
+    at: i64,
+    fingerprint: u64,
+    outcome: CommandOutcome,
+}
+
+/// What a check depends on: the secret and whether the credential is failed. A new key, a new
+/// sign-in, a rotated token or a change of state is a new check.
+fn check_fingerprint(c: &StoredCredential) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&c.secret).unwrap_or_default().hash(&mut h);
+    c.failed.hash(&mut h);
+    h.finish()
+}
+
+/// Whether a token endpoint's refusal means the refresh token is gone, so that only a new sign-in
+/// helps: a 400, 401 or 403 carrying an OAuth `error`. Not a 429 (too many refreshes), a 5xx, or
+/// an answer that is not the provider's JSON (a proxy or a bot guard in front of it): those are
+/// tried again, and marking the sign-in failed on them would stop every agent that uses it.
+pub fn refresh_token_dead(status: u16, body: &Value) -> bool {
+    matches!(status, 400 | 401 | 403) && body.get("error").is_some_and(|e| !e.is_null())
+}
+
+/// The request that tries a sign-in's current access token without refreshing it. `None` for a
+/// sign-in this firewall has no such request for.
+pub fn sign_in_probe(c: &StoredCredential) -> Option<(String, Vec<(String, String)>)> {
+    let access = c
+        .secret
+        .get("access")
+        .and_then(Value::as_str)
+        .filter(|a| !a.is_empty())?;
+    if c.swap.match_domain != "chatgpt.com" {
+        return None;
+    }
+    let mut headers = vec![("authorization".to_string(), format!("Bearer {access}"))];
+    if let Some(acc) = account_id(&c.secret) {
+        headers.push(("chatgpt-account-id".to_string(), acc));
+    }
+    Some((CHATGPT_PROBE_URL.to_string(), headers))
+}
+
+/// `llm.check`'s answer: always a command that ran; what the provider said is in `data`.
+fn check_outcome(known: bool, result: &str, status: Option<u16>, message: Option<String>) -> CommandOutcome {
+    let mut data = Map::new();
+    data.insert("known".into(), json!(known));
+    data.insert("result".into(), json!(result));
+    if let Some(status) = status {
+        data.insert("httpStatus".into(), json!(status));
+    }
+    if let Some(m) = message.filter(|m| !m.is_empty()) {
+        data.insert("message".into(), json!(m.chars().take(300).collect::<String>()));
+    }
+    CommandOutcome {
+        ok: true,
+        status: "done".into(),
+        message: None,
+        data: Some(data),
+    }
+}
+
+/// The one request `llm.check` makes for a key or a token: an endpoint of the provider that needs
+/// the key and changes nothing. `None` for a provider this firewall has no such request for.
+pub fn check_request(c: &StoredCredential) -> Option<(String, Vec<(String, String)>)> {
+    let secret = secret_value(&c.secret);
+    if secret.is_empty() {
+        return None;
+    }
+    let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let bearer = h("authorization", &format!("Bearer {secret}"));
+    Some(match c.swap.match_domain.as_str() {
+        "api.openai.com" => ("https://api.openai.com/v1/models".into(), vec![bearer]),
+        // A Claude subscription token is a bearer token behind Anthropic's OAuth beta.
+        "api.anthropic.com" if c.kind == "token" => (
+            "https://api.anthropic.com/v1/models".into(),
+            vec![
+                bearer,
+                h("anthropic-version", "2023-06-01"),
+                h("anthropic-beta", "oauth-2025-04-20"),
+            ],
+        ),
+        "api.anthropic.com" => (
+            "https://api.anthropic.com/v1/models".into(),
+            vec![h("x-api-key", &secret), h("anthropic-version", "2023-06-01")],
+        ),
+        "generativelanguage.googleapis.com" => (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1".into(),
+            vec![h("x-goog-api-key", &secret)],
+        ),
+        "openrouter.ai" => ("https://openrouter.ai/api/v1/key".into(), vec![bearer]),
+        "ai-gateway.vercel.sh" => ("https://ai-gateway.vercel.sh/v1/credits".into(), vec![bearer]),
+        _ => return None,
+    })
+}
+
+/// What a provider's answer to [`check_request`] means. A 401 is a refused key. A 403 is one only
+/// when the provider says the key is invalid: a key restricted to some permissions (an OpenAI key
+/// that cannot read the model list) or a Google key whose API is not on can answer the model list
+/// with a 403 and still work for chat, so that is `unverified`. Google answers a bad key with a 400.
+pub fn classify_check(status: u16, body: &Value) -> &'static str {
+    let invalid_key = || {
+        let b = body.to_string().to_ascii_lowercase();
+        [
+            "api_key_invalid",
+            "api key not valid",
+            "invalid_api_key",
+            "invalid api key",
+            "incorrect api key",
+            "invalid x-api-key",
+        ]
+        .iter()
+        .any(|w| b.contains(w))
+    };
+    match status {
+        200..=299 => "ok",
+        429 => "limited",
+        401 => "refused",
+        403 if invalid_key() => "refused",
+        403 => "unverified",
+        400 if invalid_key() => "refused",
+        _ => "error",
+    }
+}
+
+/// The provider's own words about an answer (`error.message`, `error`, `error_description`,
+/// `message`), with the secret taken out should the provider have quoted it.
+pub fn provider_message(body: &Value, secret: &str) -> Option<String> {
+    let m = body
+        .get("error")
+        .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
+        .or_else(|| body.get("error_description").and_then(Value::as_str))
+        .or_else(|| body.get("message").and_then(Value::as_str))?;
+    Some(if secret.len() >= 8 {
+        m.replace(secret, "…")
+    } else {
+        m.to_string()
+    })
 }
 
 /// How many tries a code gets (`CODE_ATTEMPTS`); what `send` answers on a fresh code.

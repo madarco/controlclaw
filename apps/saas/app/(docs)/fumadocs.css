@@ -1,0 +1,837 @@
+@import "fumadocs-ui/style.css";
+
+/* The docs theme: theme/Docs.html and theme/v3/docs.css, applied to Fumadocs' notebook layout.
+   Fumadocs' own stylesheet above is Tailwind in cascade layers; everything here is unlayered, so it
+   wins without !important. The colours are the console's tokens (--bg, --ink, --line, --brand…
+   from packages/console-ui), which already have a dark set under .dark, so light and dark follow the
+   app's theme switch. `html:has(.cc-docs)` scopes the tokens to the docs pages and reaches the
+   search dialog, which Fumadocs portals to <body>. */
+
+html:has(.cc-docs) {
+  --dc-accent: oklch(0.955 0.012 265);
+  --dc-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --dc-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --dc-serif: var(--font-instrument-serif), Georgia, serif;
+  --dc-code-k: oklch(0.5 0.17 265);
+  --dc-shadow: 0 20px 50px rgb(13 17 23 / 0.15);
+
+  --color-fd-background: var(--bg);
+  --color-fd-foreground: var(--ink);
+  --color-fd-muted: var(--bg-2);
+  --color-fd-muted-foreground: var(--muted-foreground);
+  --color-fd-card: var(--surface);
+  --color-fd-card-foreground: var(--ink);
+  --color-fd-popover: var(--surface);
+  --color-fd-popover-foreground: var(--ink);
+  --color-fd-border: var(--line);
+  --color-fd-primary: var(--brand);
+  --color-fd-primary-foreground: #fff;
+  --color-fd-secondary: var(--bg-2);
+  --color-fd-secondary-foreground: var(--ink-2);
+  --color-fd-accent: var(--dc-accent);
+  --color-fd-accent-foreground: var(--brand-ink);
+  --color-fd-ring: var(--brand);
+  --color-fd-overlay: rgb(13 17 23 / 0.25);
+  --color-fd-info: var(--brand);
+
+  background: var(--bg);
+}
+html.dark:has(.cc-docs) {
+  --dc-accent: oklch(0.28 0.04 265);
+  --dc-code-k: oklch(0.78 0.12 265);
+  --dc-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
+  --color-fd-primary-foreground: oklch(0.18 0.02 265);
+  --color-fd-overlay: rgb(0 0 0 / 0.5);
+}
+html:has(.cc-docs) body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--dc-sans);
+}
+/* Fumadocs gives the sidebar its own greys in dark mode; keep the console's. */
+.cc-docs #nd-sidebar,
+.cc-docs #nd-sidebar-mobile {
+  --color-fd-muted: var(--bg-2);
+  --color-fd-secondary: var(--bg-2);
+  --color-fd-muted-foreground: var(--muted-foreground);
+}
+
+/* ---- layout ---- */
+#nd-notebook-layout.cc-docs {
+  --fd-layout-width: 1400px;
+  --fd-header-height: 64px;
+  font-family: var(--dc-sans);
+  color: var(--ink);
+}
+@media (min-width: 1280px) {
+  .cc-docs:has(#nd-toc) {
+    --fd-toc-width: 248px;
+  }
+}
+
+/* ---- top bar (#nd-nav, the header slot in components/docs-header.tsx) ---- */
+.cc-docs #nd-nav {
+  grid-area: header;
+  position: sticky;
+  top: var(--fd-docs-row-1);
+  z-index: 30;
+  height: var(--fd-header-height);
+  background: color-mix(in oklab, var(--bg) 86%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+  /* It spans the grid's outer `minmax(min-content, 1fr)` columns: without this its own width
+     would count as their minimum and squeeze the page column. */
+  contain: inline-size;
+}
+.cc-docs .dh-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  max-width: var(--fd-layout-width);
+  margin: 0 auto;
+  padding: 0 20px;
+}
+.cc-docs .dh-i,
+.cc-docs #nd-nav svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.cc-docs .dh-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 15.5px;
+}
+.cc-docs #nd-nav .dh-brand svg {
+  width: 24px;
+  height: 24px;
+}
+.cc-docs .dh-brand em {
+  font-style: normal;
+  font-family: var(--dc-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 6px;
+  margin-left: 2px;
+}
+.cc-docs .dh-links {
+  display: flex;
+  gap: 4px;
+}
+.cc-docs .dh-link {
+  font-size: 13.5px;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.cc-docs .dh-link:hover {
+  color: var(--ink);
+  background: var(--dc-accent);
+}
+.cc-docs .dh-link[data-active="true"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.cc-docs .dh-spacer {
+  flex: 1;
+}
+.cc-docs .dh-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  width: 220px;
+  padding: 0 10px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cc-docs .dh-search:hover {
+  border-color: var(--line-2);
+  color: var(--ink);
+}
+.cc-docs #nd-nav .dh-search svg {
+  width: 14px;
+  height: 14px;
+}
+.cc-docs .dh-search span {
+  flex: 1;
+  text-align: left;
+}
+.cc-docs .dh-search kbd {
+  font-family: var(--dc-mono);
+  font-size: 10.5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--bg-2);
+}
+.cc-docs .dh-theme {
+  flex: none;
+  border-color: var(--line);
+}
+.cc-docs #nd-nav .dh-theme svg {
+  width: 26px;
+  height: 26px;
+}
+.cc-docs .dh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--ink);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.cc-docs .dh-btn:hover {
+  background: var(--dc-accent);
+}
+.cc-docs .dh-btn.dh-primary {
+  background: var(--brand);
+  color: #fff;
+}
+.cc-docs .dh-btn.dh-primary:hover {
+  background: var(--brand-ink);
+}
+html.dark .cc-docs .dh-btn.dh-primary {
+  color: oklch(0.18 0.02 265);
+}
+html.dark .cc-docs .dh-btn.dh-primary:hover {
+  background: var(--brand-ink);
+}
+.cc-docs .dh-btn .dh-s {
+  display: none;
+}
+.cc-docs .dh-menu {
+  display: none;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  place-items: center;
+  cursor: pointer;
+}
+.cc-docs #nd-nav .dh-menu svg {
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 1200px) {
+  .cc-docs .dh-link:not([data-active="true"]) {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .cc-docs .dh-links,
+  .cc-docs .dh-gh {
+    display: none;
+  }
+}
+/* Phones: the sidebar is a drawer, opened from the menu button; search becomes an icon. */
+@media (max-width: 767px) {
+  .cc-docs .dh-row {
+    gap: 10px;
+    padding: 0 16px;
+  }
+  .cc-docs .dh-menu {
+    display: grid;
+  }
+  .cc-docs .dh-search {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+    flex: none;
+  }
+  .cc-docs .dh-search span,
+  .cc-docs .dh-search kbd,
+  .cc-docs .dh-theme {
+    display: none;
+  }
+  .cc-docs .dh-btn {
+    padding: 0 11px;
+  }
+  .cc-docs .dh-btn .dh-l {
+    display: none;
+  }
+  .cc-docs .dh-btn .dh-s {
+    display: inline;
+  }
+}
+@media (max-width: 360px) {
+  .cc-docs .dh-brand em {
+    display: none;
+  }
+}
+
+/* ---- sidebar (desktop) and drawer (phones) ---- */
+.cc-docs #nd-sidebar {
+  border-right: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.cc-docs #nd-sidebar > *,
+.cc-docs #nd-sidebar-mobile > * {
+  scrollbar-width: thin;
+}
+.cc-docs #nd-sidebar a,
+.cc-docs #nd-sidebar button,
+.cc-docs #nd-sidebar-mobile a,
+.cc-docs #nd-sidebar-mobile button:not([data-theme-toggle]) {
+  border-radius: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--muted-foreground);
+}
+.cc-docs #nd-sidebar a svg,
+.cc-docs #nd-sidebar-mobile a svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.cc-docs #nd-sidebar a:hover,
+.cc-docs #nd-sidebar button:hover,
+.cc-docs #nd-sidebar-mobile a:hover {
+  background: var(--dc-accent);
+  color: var(--ink);
+}
+.cc-docs #nd-sidebar a[data-active="true"],
+.cc-docs #nd-sidebar-mobile a[data-active="true"] {
+  background: var(--dc-accent);
+  color: var(--brand-ink);
+  font-weight: 500;
+}
+.cc-docs #nd-sidebar a[data-active="true"] svg,
+.cc-docs #nd-sidebar-mobile a[data-active="true"] svg {
+  color: var(--brand);
+}
+/* The group headings (`---Start here---` in meta.json). */
+.cc-docs #nd-sidebar p,
+.cc-docs #nd-sidebar-mobile p {
+  margin-top: 16px;
+  margin-bottom: 4px;
+  font-family: var(--dc-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.cc-docs #nd-sidebar p:first-child,
+.cc-docs #nd-sidebar-mobile [data-radix-scroll-area-viewport] > div > p:first-of-type {
+  margin-top: 0;
+}
+/* The drawer: from the left, like the design, under the top bar's shadow. */
+.cc-docs #nd-sidebar-mobile {
+  --fd-sidebar-drawer-offset: -100%;
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  width: min(320px, 86vw);
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: var(--dc-shadow);
+}
+
+/* ---- page ---- */
+.cc-docs #nd-page {
+  padding-bottom: 72px;
+}
+@media (min-width: 1280px) {
+  .cc-docs #nd-page {
+    padding: 40px 48px 72px;
+  }
+}
+.cc-docs #nd-page > h1 {
+  font-size: clamp(28px, 3vw, 36px);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+  margin: 0;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.cc-docs #nd-page > h1 + p {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  margin: 0;
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+/* Breadcrumb (Fumadocs' slot, above the title). */
+.cc-docs #nd-page > div:first-child:not(.prose) {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.dc-page-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.dc-page-actions a,
+.dc-page-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-decoration: none;
+  cursor: pointer;
+}
+.dc-page-actions a:hover,
+.dc-page-actions button:hover {
+  border-color: var(--line-2);
+  color: var(--ink);
+}
+.dc-page-actions svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---- prose ---- */
+.cc-docs .prose {
+  font-size: 15.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.cc-docs .prose > :first-child {
+  margin-top: 0;
+}
+.cc-docs .prose p {
+  margin: 0 0 18px;
+}
+.cc-docs .prose strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cc-docs .prose h2 {
+  font-size: 22px;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+  color: var(--ink);
+  margin: 44px 0 12px;
+  line-height: 1.25;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: calc(var(--fd-docs-row-3, 64px) + 24px);
+}
+.cc-docs .prose h3 {
+  font-size: 17px;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 30px 0 10px;
+  line-height: 1.3;
+  scroll-margin-top: calc(var(--fd-docs-row-3, 64px) + 24px);
+}
+.cc-docs .prose h2 a,
+.cc-docs .prose h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.cc-docs .prose ul,
+.cc-docs .prose ol {
+  margin: 0 0 18px;
+  padding-left: 22px;
+}
+.cc-docs .prose li {
+  margin: 0 0 6px;
+}
+.cc-docs .prose li > p {
+  margin: 0;
+}
+.cc-docs .prose li::marker {
+  color: var(--muted-foreground);
+}
+.cc-docs .prose a:not(.fd-card):not([data-card]) {
+  color: var(--brand-ink);
+  font-weight: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, var(--brand) 35%, transparent);
+}
+.cc-docs .prose a:not(.fd-card):not([data-card]):hover {
+  color: var(--brand);
+  text-decoration-color: currentColor;
+}
+.cc-docs .prose :not(pre) > code {
+  font-family: var(--dc-mono);
+  font-size: 0.86em;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--ink);
+}
+.cc-docs .prose :not(pre) > code::before,
+.cc-docs .prose :not(pre) > code::after {
+  content: none;
+}
+.cc-docs .prose kbd {
+  font-family: var(--dc-mono);
+  font-size: 0.8em;
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: var(--surface);
+}
+.cc-docs .prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 14px;
+}
+.cc-docs .prose th,
+.cc-docs .prose td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.cc-docs .prose th {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  font-weight: 500;
+  background: var(--bg-2);
+}
+.cc-docs .prose td:first-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+.cc-docs .prose blockquote {
+  margin: 22px 0;
+  padding: 2px 0 2px 18px;
+  border-left: 3px solid var(--brand);
+  font-family: var(--dc-serif);
+  font-size: 21px;
+  line-height: 1.35;
+  color: var(--ink);
+  font-style: italic;
+  quotes: none;
+}
+.cc-docs .prose hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 32px 0;
+}
+.cc-docs .prose img {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+
+/* ---- code blocks (Fumadocs' CodeBlock: figure.shiki > title bar + pre) ---- */
+.cc-docs figure.shiki {
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: none;
+  overflow: hidden;
+}
+.cc-docs figure.shiki > div:first-child:has(+ div) {
+  height: auto;
+  padding: 7px 8px 7px 14px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--dc-mono);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cc-docs figure.shiki pre {
+  font-family: var(--dc-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.cc-docs figure.shiki button {
+  border-radius: 7px;
+  color: var(--muted-foreground);
+}
+.cc-docs figure.shiki button:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.cc-docs figure.shiki .line.highlighted {
+  background: var(--dc-accent);
+  box-shadow: inset 2px 0 var(--brand);
+}
+
+/* ---- callouts (components/docs-mdx.tsx) ---- */
+.cc-docs .fd-callout {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.cc-docs .fd-callout > svg {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--brand);
+}
+.cc-docs .fd-callout p {
+  margin: 0;
+}
+.cc-docs .fd-callout p + p {
+  margin-top: 6px;
+}
+.cc-docs .fd-callout-title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.cc-docs .fd-callout[data-type="warning"] {
+  background: var(--ask-soft);
+  border-color: var(--ask-border);
+}
+.cc-docs .fd-callout[data-type="warning"] > svg {
+  color: var(--ask-fg);
+}
+.cc-docs .fd-callout[data-type="error"] {
+  background: var(--block-soft);
+  border-color: var(--block-border);
+}
+.cc-docs .fd-callout[data-type="error"] > svg {
+  color: var(--block-fg);
+}
+.cc-docs .fd-callout[data-type="success"] {
+  background: var(--allow-soft);
+  border-color: var(--allow-border);
+}
+.cc-docs .fd-callout[data-type="success"] > svg {
+  color: var(--allow-fg);
+}
+
+/* ---- steps (Fumadocs' Steps: .fd-steps > .fd-step) ---- */
+.cc-docs .fd-steps {
+  position: relative;
+  margin: 0 0 18px;
+  padding-left: 36px;
+  border: 0;
+  counter-reset: fd-step;
+}
+.cc-docs .fd-step {
+  position: relative;
+  padding-bottom: 22px;
+}
+.cc-docs .fd-step:last-child {
+  padding-bottom: 0;
+}
+.cc-docs .fd-step::before {
+  counter-increment: fd-step;
+  content: counter(fd-step);
+  position: absolute;
+  inset-inline-start: -36px;
+  top: -1px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--dc-mono);
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+}
+.cc-docs .fd-step::after {
+  content: "";
+  position: absolute;
+  left: -23.5px;
+  top: 28px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--line);
+}
+.cc-docs .fd-step:last-child::after {
+  display: none;
+}
+.cc-docs .fd-step > h3:first-child {
+  margin-top: 0;
+  line-height: 26px;
+}
+
+/* ---- cards (components/docs-mdx.tsx) ---- */
+.cc-docs .fd-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 22px;
+}
+@media (max-width: 640px) {
+  .cc-docs .fd-cards {
+    grid-template-columns: 1fr;
+  }
+}
+.cc-docs .fd-card {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-decoration: none;
+  color: var(--ink);
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.cc-docs a.fd-card:hover {
+  border-color: var(--line-2);
+  background: var(--dc-accent);
+}
+.cc-docs .fd-card > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--brand);
+  margin-bottom: 8px;
+}
+.cc-docs .fd-card b {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.cc-docs .fd-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+/* ---- previous / next (Fumadocs' footer slot) ---- */
+.cc-docs #nd-page > div:last-child:has(> a) {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  gap: 12px;
+}
+.cc-docs #nd-page > div:last-child > a {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px 14px;
+}
+.cc-docs #nd-page > div:last-child > a:hover {
+  border-color: var(--line-2);
+  background: var(--dc-accent);
+}
+.cc-docs #nd-page > div:last-child > a p:first-child {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ---- table of contents ---- */
+.cc-docs #nd-toc {
+  padding-top: 40px;
+  font-size: 13px;
+}
+.cc-docs #toc-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.cc-docs #toc-title svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted-foreground);
+}
+.cc-docs #nd-toc a,
+.cc-docs [data-toc-popover-content] a {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.cc-docs #nd-toc a:hover,
+.cc-docs [data-toc-popover-content] a:hover {
+  color: var(--ink);
+}
+.cc-docs #nd-toc a[data-active="true"],
+.cc-docs [data-toc-popover-content] a[data-active="true"] {
+  color: var(--brand-ink);
+}
+.cc-docs [data-toc-popover] header {
+  border-color: var(--line);
+}
+.dc-toc-extra {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.dc-toc-extra a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  font-size: 13px;
+}
+.dc-toc-extra a:hover {
+  color: var(--ink);
+}
+.dc-toc-extra svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---- search dialog (portaled to <body>) ---- */
+html:has(.cc-docs) [role="dialog"]:has(#fd-search-list),
+html:has(.cc-docs) [role="dialog"]:has([cmdk-root]),
+html:has(.cc-docs) [role="dialog"]:has(input[type="search"]) {
+  font-family: var(--dc-sans);
+  border-color: var(--line);
+  border-radius: 14px;
+  box-shadow: var(--dc-shadow);
+}
+html:has(.cc-docs) #fd-search-list [data-selected="true"],
+html:has(.cc-docs) #fd-search-list [aria-selected="true"] {
+  background: var(--dc-accent);
+  color: var(--brand-ink);
+}

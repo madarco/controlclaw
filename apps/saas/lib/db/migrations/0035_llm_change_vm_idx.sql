@@ -1,0 +1,1 @@
+CREATE INDEX "llm_change_vm_idx" ON "llm_change" USING btree ("vm_id","created_at");

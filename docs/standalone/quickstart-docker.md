@@ -27,7 +27,7 @@ the address: keep that terminal's output private), then its checks (each line st
 panel. On a machine with no desktop, it prints the panel's address instead:
 
 ```text
-OpenClaw runs in Docker (ghcr.io/openclaw/openclaw:2026.11.5), its files in /home/you/openclaw.
+OpenClaw runs in Docker (ghcr.io/openclaw/openclaw:2026.12.6), its files in /home/you/openclaw.
   Control UI: http://127.0.0.1:18789/ (its token: grep OPENCLAW_GATEWAY_TOKEN /home/you/openclaw/.env)
   From another machine: ssh -L 18789:127.0.0.1:18789 <this machine>
 …

@@ -55,7 +55,11 @@ pub async fn offline_writes(
                     });
                 }
                 let started = supervisor::act(runner, &install, "start").await;
-                Ok(Offline { results, started })
+                Ok(Offline {
+                    results,
+                    started,
+                    left_stopped: false,
+                })
             }
         }
     };

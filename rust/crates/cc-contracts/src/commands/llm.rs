@@ -182,6 +182,16 @@ pub struct OAuthTokens {
     pub extra: Extra,
 }
 
+/// `llm.check`: try one credential at its provider now (a key's request, or a sign-in's refresh).
+/// The answer's `data` is `{known, result, httpStatus?, message?}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub credential_id: String,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
 /// `llm.push`: write an agent's models and keys to its OpenClaw again, with what changed since.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

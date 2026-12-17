@@ -409,6 +409,7 @@ fn deps(
         }),
         poll: Duration::from_secs(5),
         update_wait: service::UPDATE_WAIT,
+        meet_patch: PathBuf::from(service::MEET_PATCH),
     }
 }
 

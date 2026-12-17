@@ -117,6 +117,11 @@ pub struct StoredCredential {
     pub secret: StoredSecret,
     #[serde(default)]
     pub failed: Option<String>,
+    /// What set `failed`: `check` when the provider refused a key on the firewall's timed check
+    /// (`Llm::verify_due`), which a later check that passes clears. None for everything else (a
+    /// refused refresh, the only kind there was before).
+    #[serde(rename = "failedBy", default, skip_serializing_if = "Option::is_none")]
+    pub failed_by: Option<String>,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
     #[serde(flatten)]

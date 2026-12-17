@@ -1,0 +1,34 @@
+# For tests and dev pairs only: one step of each kind the plumbing has to carry.
+name: example
+description: A small template used to test applying a template when an agent is created.
+
+todo:
+  - id: channel
+    title: Connect a channel
+    why: So you can talk to the example agent.
+    go: connect-channel
+  - id: example-token
+    title: Add the example secret
+    why: The greeting step would use it.
+    go: add-secret
+    secret: EXAMPLE_TOKEN
+    optional: true
+
+steps:
+  - id: about
+    title: Write down who this agent is for
+    file: { path: ABOUT.md, from: files/ABOUT.md, ifMissing: true, fill: true }
+
+  - id: thinking
+    title: Set how much the agent thinks before it answers
+    openclaw.config: { path: agents.defaults.thinkingDefault, value: medium }
+
+  - id: docs-access
+    title: Allow the example documentation site
+    controlclaw.setting:
+      tool: egress_create_rule
+      values: { matchDomain: docs.example.com, effect: allow }
+
+  - id: greeting
+    title: Leave a greeting in the workspace
+    run: { apply: scripts/greeting-apply.sh, verify: scripts/greeting-verify.sh }

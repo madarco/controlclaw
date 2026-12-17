@@ -209,43 +209,24 @@ impl ConfigWriter {
         Fut: Future<Output = Result<T, E>>,
     {
         let (turn, done) = self.enqueue();
-        queue_turn(turn, &opts).await;
-        // Subscribed before the command runs, so a broadcast it causes is not missed.
-        let events = self.gw.events();
-        let value = match write().await {
-            Ok(v) => v,
-            Err(e) => {
-                drop(done);
-                return Err(e);
-            }
-        };
-        if !self.gw.connected() {
-            drop(done);
-            return Ok(value);
-        }
-        let settle = opts.settle.unwrap_or(CLI_SETTLE);
+        file_write_turn(self.gw.clone(), turn, done, write, opts).await
+    }
+
+    /// [`Self::file_write`] for a write that must not be cut short: its turn, the write and the
+    /// settling run in a task of their own, which keeps its place in the queue until it ends, also
+    /// when the caller stops waiting (its route timed out). Otherwise the next writer would go in
+    /// while the gateway is stopped for this one. `None` when the task panicked.
+    pub async fn file_write_detached<T, E, Fut>(&self, write: Fut, opts: QueueOptions) -> Option<Result<T, E>>
+    where
+        Fut: Future<Output = Result<T, E>> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        let (turn, done) = self.enqueue();
         let gw = self.gw.clone();
-        tokio::spawn(async move {
-            match events {
-                Some(mut rx) => {
-                    let changed = async {
-                        loop {
-                            match rx.recv().await {
-                                Ok(e) if e.event == "config.changed" => return,
-                                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                                Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
-                            }
-                        }
-                    };
-                    let _ = tokio::time::timeout(settle, changed).await;
-                }
-                None => {
-                    await_active(gw.as_ref(), None, settle).await;
-                }
-            }
-            drop(done);
-        });
-        Ok(value)
+        tokio::spawn(file_write_turn(gw, turn, done, move || write, opts))
+            .await
+            .ok()
     }
 
     /// `patchConfig`: every config write this agent makes. `patch` is a merge patch, so sending it
@@ -307,6 +288,57 @@ impl ConfigWriter {
             }
         }
     }
+}
+
+/// [`ConfigWriter::file_write`]'s body, from its place in the queue: wait for the turn, write, and
+/// hold the queue until the gateway has taken the file (or `CLI_SETTLE`).
+async fn file_write_turn<T, E, F, Fut>(
+    gw: Arc<dyn ConfigGateway>,
+    turn: Tail,
+    done: oneshot::Sender<()>,
+    write: F,
+    opts: QueueOptions,
+) -> Result<T, E>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    queue_turn(turn, &opts).await;
+    // Subscribed before the command runs, so a broadcast it causes is not missed.
+    let events = gw.events();
+    let value = match write().await {
+        Ok(v) => v,
+        Err(e) => {
+            drop(done);
+            return Err(e);
+        }
+    };
+    if !gw.connected() {
+        drop(done);
+        return Ok(value);
+    }
+    let settle = opts.settle.unwrap_or(CLI_SETTLE);
+    tokio::spawn(async move {
+        match events {
+            Some(mut rx) => {
+                let changed = async {
+                    loop {
+                        match rx.recv().await {
+                            Ok(e) if e.event == "config.changed" => return,
+                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
+                        }
+                    }
+                };
+                let _ = tokio::time::timeout(settle, changed).await;
+            }
+            None => {
+                await_active(gw.as_ref(), None, settle).await;
+            }
+        }
+        drop(done);
+    });
+    Ok(value)
 }
 
 /// The queue's turn, or, after `max_queue_wait`, a turn anyway: a caller whose route would time out
@@ -1731,6 +1763,35 @@ mod tests {
         .unwrap();
         w.patch(&telegram(), opts(2000)).await.unwrap();
         assert_eq!(answers(&oc), ["ok"]);
+    }
+
+    /// T-famfix review: a write made with the gateway stopped (credential writes on OpenClaw 2026.11)
+    /// keeps its place in the queue after its caller stops waiting, so the next write does not go in
+    /// while the gateway is down.
+    #[tokio::test]
+    async fn a_detached_file_write_keeps_its_place_when_its_caller_stops_waiting() {
+        let (_oc, gw) = gateway_over(json!({}), Some(5), false, false);
+        let w = writer(&gw);
+        let order = Arc::new(std::sync::Mutex::new(Vec::<&str>::new()));
+        let o = order.clone();
+        let slow = async move {
+            tokio::time::sleep(ms(200)).await;
+            o.lock().unwrap().push("slow write done");
+            Ok::<_, ()>(())
+        };
+        let q = QueueOptions {
+            settle: Some(ms(10)),
+            ..QueueOptions::default()
+        };
+        let gave_up = tokio::time::timeout(ms(20), w.file_write_detached(slow, q)).await;
+        assert!(gave_up.is_err(), "the caller stopped waiting");
+        let o = order.clone();
+        w.write(
+            || async move { o.lock().unwrap().push("next write") },
+            QueueOptions::default(),
+        )
+        .await;
+        assert_eq!(*order.lock().unwrap(), ["slow write done", "next write"]);
     }
 
     #[tokio::test]

@@ -27,7 +27,7 @@ pub mod cpu;
 #[allow(dead_code)]
 pub mod doctor;
 pub mod gateway;
-mod health;
+pub mod health;
 pub mod health_summary;
 pub mod hooks;
 // `verify_detached` and `sha256_hex` are for W7's CA install (`mitm-ca.ts` imports them from keys.ts).

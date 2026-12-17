@@ -1,0 +1,1 @@
+ALTER TABLE "agentmail_inbox" ADD COLUMN "allowed_senders" jsonb;

@@ -1,0 +1,1 @@
+ALTER TABLE "security_rule" ADD COLUMN "title_match" text DEFAULT 'contains' NOT NULL;

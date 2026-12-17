@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "vm_unique_agent_name" ON "vm" USING btree ("name") WHERE "vm"."role" = 'openclaw' and "vm"."status" <> 'deleting';

@@ -1,0 +1,1 @@
+ALTER TABLE "agent_activity" ADD COLUMN "started_at" timestamp;

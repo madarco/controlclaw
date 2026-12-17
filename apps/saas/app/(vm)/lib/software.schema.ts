@@ -1,0 +1,1 @@
+export { agentBuildLabel, boxSoftwareSchema, type BoxSoftwareView, buildLabel, featuresChanged, hasReported, parseBoxSoftware, releaseLabel, releaseTitle, reportedMeetingsOff, sameCommit, shortCommit, softwareChanged, softwareDate, softwareView } from "@controlclaw/console-ui/lib/software-schema";

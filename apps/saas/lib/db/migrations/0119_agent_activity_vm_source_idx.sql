@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS "agent_activity_org_vm_source_occurred_idx" ON "agent_activity" USING btree ("organization_id","vm_id","source","occurred_at");

@@ -349,8 +349,55 @@ impl LocalControlPlane {
             // The last beat, for the panel: what the firewall says about itself.
             self.db
                 .set_setting("last_beat", &json!({"at": now_s(), "beat": b}).to_string())?;
+            self.model_key_health(b)?;
         }
         Ok(Answer::ok(json!({"command": null})))
+    }
+
+    /// The firewall's own word on its model keys, as the console takes it (T-famfix): a report
+    /// `llm.refresh:<id>` (its timed check found a key refused, or working again), and the beat's
+    /// inventory, whose `failed` says which still are, in case a report went missing.
+    fn model_key_health(&self, beat: &Value) -> rusqlite::Result<()> {
+        let c = self.db.lock();
+        let reports = beat.get("results").and_then(Value::as_array).into_iter().flatten();
+        for r in reports.chain(beat.get("result").filter(|r| r.is_object())) {
+            let Some(id) = r
+                .get("command_id")
+                .and_then(Value::as_str)
+                .and_then(|i| i.strip_prefix("llm.refresh:"))
+            else {
+                continue;
+            };
+            if r.get("ok").and_then(Value::as_bool) == Some(true) {
+                c.execute(
+                    "UPDATE llm_keys SET state = 'active', last_error = NULL, updated_at = ?2 WHERE id = ?1 AND state = 'failed'",
+                    params![id, now_s()],
+                )?;
+            } else {
+                let message = r
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The provider no longer accepts this key. Add a new key.");
+                c.execute(
+                    "UPDATE llm_keys SET state = 'failed', last_error = ?2, updated_at = ?3 WHERE id = ?1 AND state = 'active'",
+                    params![id, message, now_s()],
+                )?;
+            }
+        }
+        let held = beat
+            .pointer("/inventory/credentials")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        for k in held.filter(|k| k.get("failed").and_then(Value::as_bool) == Some(true)) {
+            if let Some(id) = k.get("id").and_then(Value::as_str) {
+                c.execute(
+                    "UPDATE llm_keys SET state = 'failed', last_error = ?2, updated_at = ?3 WHERE id = ?1 AND state = 'active'",
+                    params![id, "The provider no longer accepts this key. Add a new key.", now_s()],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     // ---- /egress-rules ----

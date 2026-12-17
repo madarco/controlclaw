@@ -1,0 +1,1 @@
+ALTER TABLE "org_template" ADD COLUMN "kind" text DEFAULT 'template' NOT NULL;

@@ -490,7 +490,7 @@ sudo npx controlclaw openclaw install --host                         # installs 
 
 - `--docker` (the default) makes a Compose project like OpenClaw's own `docker-compose.yml` (one
   service, `openclaw-gateway`) in `/opt/openclaw` (`~/openclaw` without sudo, `--dir` for another
-  folder), with `ghcr.io/openclaw/openclaw:2026.11.5` (`--openclaw-image` for another). Its Control UI
+  folder), with `ghcr.io/openclaw/openclaw:2026.12.6` (`--openclaw-image` for another). Its Control UI
   is published on this machine's loopback only. `openclaw install` prints its address with the gateway
   token.
 - `--host` runs OpenClaw's own installer (`https://openclaw.ai/install.sh --no-onboard --no-prompt`) as

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "vm_one_mitm_per_org" ON "vm" USING btree ("organization_id") WHERE "vm"."role" = 'mitm';

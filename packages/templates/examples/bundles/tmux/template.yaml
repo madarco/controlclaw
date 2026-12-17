@@ -1,0 +1,6 @@
+name: tmux
+description: Mouse support in tmux.
+steps:
+  - id: mouse
+    # Outside the agent's workspace, so a script and not a `line` step: whoever confirms reads it.
+    run: { apply: scripts/mouse-apply.sh, verify: scripts/mouse-verify.sh }

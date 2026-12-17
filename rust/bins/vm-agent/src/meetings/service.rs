@@ -142,7 +142,19 @@ pub struct Deps {
     pub poll: Duration,
     /// How long the settings wait out an Update (settle.rs looks every 5 s).
     pub update_wait: Duration,
+    /// The role's Meet patch (`/opt/controlclaw/meeting-runtime-patch.py`). Without it meetings are
+    /// off on this box (Ansible `openclaw_meetings_enabled`, an OpenClaw the patch does not know):
+    /// the Meet plugin is never turned on, whatever the settings say. OpenClaw 2026.12.6 installs an
+    /// official plugin the config enables and the box lacks, so an enabled entry would bring back an
+    /// unpatched Meet.
+    pub meet_patch: PathBuf,
 }
+
+/// The role's Meet patch on a box (`Deps::meet_patch`).
+pub const MEET_PATCH: &str = "/opt/controlclaw/meeting-runtime-patch.py";
+
+/// Why a join is refused on a box where meetings are off (the page and the MCP tools show it).
+pub const MEETINGS_OFF: &str = "Meetings are off on this agent. It has no Google Meet support yet.";
 
 /// `{ok, checks}` from the last `googlemeet.setup`.
 type Setup = Value;
@@ -842,7 +854,12 @@ impl MeetingService {
             .call("config.get", json!({}), Duration::from_secs(15))
             .await
             .map_err(Attempt::Gateway)?;
-        let enabled = policy.get("enabled").cloned().unwrap_or(json!(false));
+        // Meetings off on this box (no Meet patch): saved as asked, the plugin stays off.
+        let enabled = if self.meet_available() {
+            policy.get("enabled").cloned().unwrap_or(json!(false))
+        } else {
+            json!(false)
+        };
         let patch = json!({"plugins": {"entries": {"google-meet": {
             "enabled": enabled,
             "config": {
@@ -979,6 +996,10 @@ impl MeetingService {
         if self.st().restoring {
             return Err(failed("A backup restore is in progress"));
         }
+        // Meetings off on this box (no Meet patch): no lease, no guest browser, no Meet tools to call.
+        if !self.meet_available() {
+            return Err(failed(MEETINGS_OFF));
+        }
         let link = policy::normalize_meet_link(url).map_err(failed)?;
         if !self.supported_mode(mode) {
             return Err(failed("Choose an available meeting mode"));
@@ -1073,6 +1094,10 @@ impl MeetingService {
 
     /// The automatic-joining settings the firewall applied, or `None` when it is off.
     pub fn auto_join(&self) -> Option<Value> {
+        // Meetings off on this box: the schedule joins nothing, as with automatic joining off.
+        if !self.meet_available() {
+            return None;
+        }
         let st = self.st();
         let policy = Self::policy(&st)?;
         if policy.get("enabled") != Some(&json!(true)) {
@@ -2455,6 +2480,11 @@ impl MeetingService {
         self.resume_notes();
     }
 
+    /// Whether meetings can run on this box: the role's Meet patch is installed (`Deps::meet_patch`).
+    pub fn meet_available(&self) -> bool {
+        self.deps.meet_patch.exists()
+    }
+
     /// `sanitizeRestoredConfig`: restore content without rolling back the firewall's accepted
     /// meeting settings.
     pub fn sanitize_restored_config(&self, staging: &Path) -> Result<(), String> {
@@ -2485,7 +2515,11 @@ impl MeetingService {
         entries.insert(
             "google-meet".into(),
             json!({
-                "enabled": policy.as_ref().and_then(|p| p.get("enabled")).cloned().unwrap_or(json!(false)),
+                "enabled": if self.meet_available() {
+                    policy.as_ref().and_then(|p| p.get("enabled")).cloned().unwrap_or(json!(false))
+                } else {
+                    json!(false)
+                },
                 "config": {
                     "defaultMode": "transcribe", "defaultTransport": "chrome",
                     "realtime": meet_realtime(policy.as_ref(), speech.as_ref(), consult.as_deref()),
@@ -2496,13 +2530,31 @@ impl MeetingService {
         entries.insert("cc-meeting-guard".into(), json!({"enabled": true}));
         entries.insert("cc-meeting-voice".into(), json!({"enabled": true}));
         let plugins = config["plugins"].as_object_mut().ok_or("plugins")?;
+        let meet = self.meet_available();
         if let Some(Value::Array(allow)) = plugins.get_mut("allow") {
+            // Meetings off: Meet stays out of the allow list too (meeting-config.py --off).
+            if !meet {
+                allow.retain(|p| p != &json!("google-meet"));
+            }
             for name in ["google-meet", "cc-meeting-guard", "cc-meeting-voice"] {
-                if !allow.contains(&json!(name)) {
+                if (meet || name != "google-meet") && !allow.contains(&json!(name)) {
                     allow.push(json!(name));
                 }
             }
             dedupe(allow);
+        }
+        // Meetings off: a config restored from before keeps the Meet plugin denied, so OpenClaw does
+        // not install it at the next start (the role's meeting-config.py --off does the same).
+        if !self.meet_available() {
+            let plugins = config["plugins"].as_object_mut().ok_or("plugins")?;
+            let mut deny: Vec<Value> = match plugins.get("deny") {
+                Some(Value::Array(a)) => a.clone(),
+                _ => Vec::new(),
+            };
+            if !deny.contains(&json!("google-meet")) {
+                deny.push(json!("google-meet"));
+            }
+            plugins.insert("deny".into(), Value::Array(deny));
         }
         obj(&mut config["plugins"], "load")?;
         let load = config["plugins"]["load"].as_object_mut().ok_or("load")?;

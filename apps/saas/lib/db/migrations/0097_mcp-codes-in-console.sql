@@ -1,0 +1,1 @@
+ALTER TABLE "organization" ADD COLUMN "mcp_codes_in_console" boolean DEFAULT false NOT NULL;

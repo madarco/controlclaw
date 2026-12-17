@@ -1,0 +1,126 @@
+{
+ "Regions": {
+  "4": {
+   "RegionID": 4,
+   "RegionCode": "fra",
+   "RegionName": "Frankfurt",
+   "Latitude": 50.1109,
+   "Longitude": 8.6821,
+   "Nodes": [
+    {
+     "Name": "4f",
+     "RegionID": 4,
+     "HostName": "derp4f.tailscale.com",
+     "IPv4": "185.40.234.219",
+     "IPv6": "2a00:dd80:20::a25",
+     "CanPort80": true
+    },
+    {
+     "Name": "4g",
+     "RegionID": 4,
+     "HostName": "derp4g.tailscale.com",
+     "IPv4": "185.40.234.113",
+     "IPv6": "2a00:dd80:20::8f",
+     "CanPort80": true
+    },
+    {
+     "Name": "4h",
+     "RegionID": 4,
+     "HostName": "derp4h.tailscale.com",
+     "IPv4": "185.40.234.77",
+     "IPv6": "2a00:dd80:20::bcf",
+     "CanPort80": true
+    },
+    {
+     "Name": "4i",
+     "RegionID": 4,
+     "HostName": "derp4i.tailscale.com",
+     "IPv4": "185.40.234.53",
+     "IPv6": "2a00:dd80:20::8a6",
+     "CanPort80": true
+    },
+    {
+     "Name": "4j",
+     "RegionID": 4,
+     "HostName": "derp4j.tailscale.com",
+     "IPv4": "185.40.234.176",
+     "IPv6": "2a00:dd80:20::e67",
+     "CanPort80": true
+    },
+    {
+     "Name": "4k",
+     "RegionID": 4,
+     "HostName": "derp4k.tailscale.com",
+     "IPv4": "185.178.202.33",
+     "IPv6": "2a00:dd80:20::ae2",
+     "CanPort80": true
+    },
+    {
+     "Name": "4l",
+     "RegionID": 4,
+     "HostName": "derp4l.tailscale.com",
+     "IPv4": "185.178.202.101",
+     "IPv6": "2a00:dd80:20::af9",
+     "CanPort80": true
+    }
+   ]
+  },
+  "1": {
+   "RegionID": 1,
+   "RegionCode": "nyc",
+   "RegionName": "New York City",
+   "Latitude": 40.7128,
+   "Longitude": -74.006,
+   "Nodes": [
+    {
+     "Name": "1f",
+     "RegionID": 1,
+     "HostName": "derp1f.tailscale.com",
+     "IPv4": "199.38.181.104",
+     "IPv6": "2607:f740:f::bc",
+     "CanPort80": true
+    },
+    {
+     "Name": "1g",
+     "RegionID": 1,
+     "HostName": "derp1g.tailscale.com",
+     "IPv4": "209.177.145.120",
+     "IPv6": "2607:f740:f::3eb",
+     "CanPort80": true
+    },
+    {
+     "Name": "1h",
+     "RegionID": 1,
+     "HostName": "derp1h.tailscale.com",
+     "IPv4": "199.38.181.93",
+     "IPv6": "2607:f740:f::afd",
+     "CanPort80": true
+    },
+    {
+     "Name": "1i",
+     "RegionID": 1,
+     "HostName": "derp1i.tailscale.com",
+     "IPv4": "199.38.181.103",
+     "IPv6": "2607:f740:f::e19",
+     "CanPort80": true
+    },
+    {
+     "Name": "1j",
+     "RegionID": 1,
+     "HostName": "derp1j.tailscale.com",
+     "IPv4": "209.177.145.118",
+     "IPv6": "2607:f740:f::ed2",
+     "CanPort80": true
+    },
+    {
+     "Name": "1k",
+     "RegionID": 1,
+     "HostName": "derp1k.tailscale.com",
+     "IPv4": "199.38.181.71",
+     "IPv6": "2607:f740:f::5c9",
+     "CanPort80": true
+    }
+   ]
+  }
+ }
+}

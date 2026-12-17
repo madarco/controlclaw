@@ -19,6 +19,11 @@ use super::time::now_ms;
 /// watchdog. Each starts OpenClaw again itself; this is for one that never got to.
 pub const OWN_STOP_MS: i64 = 60 * 60_000;
 
+/// The same for the credential writes an LLM apply makes with the gateway stopped (a few CLI
+/// calls of at most 45 s each). Short, so an apply that never got to start it again is mended by
+/// the watchdog within minutes, not an hour (T-famfix).
+pub const OWN_WRITE_STOP_MS: i64 = 10 * 60_000;
+
 /// `ACTION_TIMEOUT_MS`.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -72,13 +77,14 @@ impl StopMark {
         }
     }
 
-    /// This agent's own short stop ([`OWN_STOP_MS`]); what [`Self::clear_own`] takes.
-    pub fn note_own(&self) -> Option<f64> {
-        self.note("stop", Some(OWN_STOP_MS));
+    /// This agent's own short stop, for `ms` ([`OWN_STOP_MS`], [`OWN_WRITE_STOP_MS`]); what
+    /// [`Self::clear_own`] takes.
+    pub fn note_own_for(&self, ms: i64) -> Option<f64> {
+        self.note("stop", Some(ms));
         self.read().and_then(|m| m.until)
     }
 
-    /// Clear the mark [`Self::note_own`] set, unless another was noted since (a Stop asked for
+    /// Clear the mark [`Self::note_own_for`] set, unless another was noted since (a Stop asked for
     /// meanwhile, which must stand). Whether it was cleared.
     pub fn clear_own(&self, own: Option<f64>) -> bool {
         if own.is_some() && self.read().and_then(|m| m.until) == own {
@@ -161,12 +167,12 @@ mod tests {
     #[test]
     fn an_own_stop_is_cleared_only_while_it_is_still_the_mark() {
         let (m, _d) = mark();
-        let own = m.note_own();
+        let own = m.note_own_for(OWN_STOP_MS);
         assert!(m.stopped_on_purpose(now_ms()));
         assert!(m.clear_own(own));
         assert!(!m.stopped_on_purpose(now_ms()));
         // The owner's Stop, noted while the writes ran, stands.
-        let own = m.note_own();
+        let own = m.note_own_for(OWN_STOP_MS);
         m.note("stop", None);
         assert!(!m.clear_own(own));
         assert!(m.stopped_on_purpose(now_ms() + OWN_STOP_MS + 1));

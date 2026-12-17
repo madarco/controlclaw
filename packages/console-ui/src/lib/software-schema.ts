@@ -62,7 +62,7 @@ export const boxSoftwareSchema = z.object({
  * approvals to its firewall, whose Auto approve rules answer them; the count of boxes without it says
  * how many still ask the console directly).
  */
-const KNOWN_FEATURES = new Set(["templates", "templates_apply", "templates_org", "templates_review", "templates_capture", "templates_steps2", "templates_bundles", "templates_check", "templates_repair", "templates_capture_ai", "open_v1", "logs_page", "whatsapp_page", "meetings_page", "phone_page", "doctor_v1", "console_mcp", "speech_realtime", "speech_live", "speech_wake", "speech_wake_local", "speech_always", "meeting_full_agent", "phone_voice_edit", "meeting_followup", "meetings_autojoin", "fw_tokens_bound", "skills_start", "skills_remove", "skills_capture", "notes_start", "disk_partners", "templates_code", "storage_grow", "skills_apply", "notes_apply", "llm_blocks", "meeting_present", "meeting_consult_model", "meeting_instructions", "rust_runtime", "runtime_fallback", "agent_port_3102", "approvals_via_firewall", "openclaw_doctor", "brain_clients", "brain_pages"]);
+const KNOWN_FEATURES = new Set(["templates", "templates_apply", "templates_org", "templates_review", "templates_capture", "templates_steps2", "templates_bundles", "templates_check", "templates_repair", "templates_capture_ai", "open_v1", "logs_page", "whatsapp_page", "meetings_page", "phone_page", "doctor_v1", "console_mcp", "speech_realtime", "speech_live", "speech_wake", "speech_wake_local", "speech_always", "meeting_full_agent", "phone_voice_edit", "meeting_followup", "meetings_autojoin", "fw_tokens_bound", "skills_start", "skills_remove", "skills_capture", "notes_start", "disk_partners", "templates_code", "storage_grow", "skills_apply", "notes_apply", "llm_blocks", "meeting_present", "meeting_consult_model", "meeting_instructions", "rust_runtime", "runtime_fallback", "agent_port_3102", "approvals_via_firewall", "openclaw_doctor", "brain_clients", "brain_pages", "meet_check", "meetings_off"]);
 
 /** `null` when the box sent nothing usable — which reads as "not reported" everywhere. */
 export function parseBoxSoftware(input: unknown): VmSoftware | null {
@@ -129,6 +129,12 @@ export type BoxSoftwareView = {
   release: { commit: string; shortCommit: string; commitDate: string; installedAt: string; version?: string } | null;
   agent: { version: string; commit: string; builtAt: string } | null;
   openclaw: string | null;
+  /**
+   * Whether meetings are off on the box, as a vm-agent that reports it says (`meet_check`, then
+   * `meetings_off` when the role left no Meet patch). Absent: the vm-agent does not say, and the
+   * console reads it from the OpenClaw version (`meetingsOff` in packages/meetings).
+   */
+  meetingsOff?: boolean;
 };
 
 /**
@@ -160,6 +166,11 @@ export function sameCommit(a: string | null | undefined, b: string | null | unde
   return x.slice(0, n) === y.slice(0, n);
 }
 
+/** What a vm-agent reports about meetings: off or on (`meet_check`, then `meetings_off`), or `undefined` when it does not say. */
+export function reportedMeetingsOff(features: readonly string[] | null | undefined): boolean | undefined {
+  return features?.includes("meet_check") ? features.includes("meetings_off") : undefined;
+}
+
 export function softwareView(
   software: VmSoftware | null | undefined,
   reportedAt: Date | null | undefined,
@@ -174,6 +185,7 @@ export function softwareView(
       : null,
     agent: software.agent,
     openclaw: software.openclaw,
+    ...(reportedMeetingsOff(software.features) === undefined ? {} : { meetingsOff: reportedMeetingsOff(software.features) }),
   };
 }
 

@@ -116,6 +116,11 @@ pub fn timeout_for(path: &str) -> Duration {
         APPROVE_MS
     } else if path == "/channels/apply" {
         CHANNELS_APPLY_MS
+    } else if path == "/llm/apply" {
+        // The box aims to answer within 80 s (`APPLY_BUDGET` in the vm-agent's `llm.rs`). Credential
+        // writes made with OpenClaw stopped finish on the box even when this call ends first
+        // (`offline_writes` in its `openclaw.rs`, bounded to about two minutes).
+        LLM_PUSH_MS
     } else if matches!(
         path,
         "/meetings/apply" | "/agentmail/apply" | "/search/apply" | "/connectors/apply" | "/mcp-servers/apply"
@@ -385,6 +390,6 @@ mod tests {
     fn budgets() {
         assert_eq!(timeout_for("/channels/apply"), Duration::from_millis(45_000));
         assert_eq!(timeout_for("/meetings/apply"), Duration::from_millis(90_000));
-        assert_eq!(timeout_for("/llm/apply"), Duration::from_millis(25_000));
+        assert_eq!(timeout_for("/llm/apply"), Duration::from_millis(LLM_PUSH_MS));
     }
 }

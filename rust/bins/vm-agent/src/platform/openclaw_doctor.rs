@@ -200,6 +200,7 @@ mod tests {
             Ok(Offline {
                 results: vec![Ok("\x1b[32mAll good\x1b[0m\n".into())],
                 started: Ok(()),
+                left_stopped: false,
             }),
             &same,
         );
@@ -212,6 +213,7 @@ mod tests {
             Ok(Offline {
                 results: vec![Err("migrating…\n[exit code 1]\n".into())],
                 started: Ok(()),
+                left_stopped: false,
             }),
             &same,
         );
@@ -225,6 +227,7 @@ mod tests {
             Ok(Offline {
                 results: vec![Ok("fine".into())],
                 started: Err("Job failed".into()),
+                left_stopped: false,
             }),
             &same,
         );

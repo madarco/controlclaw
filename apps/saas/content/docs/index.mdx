@@ -1,0 +1,47 @@
+---
+title: What is ControlClaw
+description: ControlClaw hosts OpenClaw AI agents for you, each on its own machine with an encrypted disk, behind one firewall that your organization owns.
+icon: House
+keywords: [OpenClaw hosting, managed OpenClaw, AI agent firewall, hosted AI agents, AI assistant for teams]
+---
+
+ControlClaw runs OpenClaw agents for you. OpenClaw is an AI assistant that
+can chat with people, browse the web, send email, join meetings and work in the apps you connect.
+ControlClaw sets it up, keeps it updated, and gives you one console to manage all your agents.
+
+## Each agent has its own machine
+
+Every agent runs on its own server. Its disk is encrypted. The agent's files, its conversations and
+its settings are kept inside the encrypted part.
+
+The disks are opened by your organization's own machines: an agent's disk is opened by your
+firewall, and the firewall's by one of your agents. When none of them is running, the only way in
+is your organization's recovery key. You get it when you create your first agent. ControlClaw does
+not have it and cannot make another one, so keep it somewhere safe.
+
+## Every agent sits behind your firewall
+
+Your organization also gets a firewall: a separate machine that all your agents' internet traffic
+goes through. It keeps your channel tokens and AI model keys, applies your security rules, holds risky actions until a person approves them, and records what your agents connect to.
+See [The firewall](/docs/firewall).
+
+## You decide who can change things
+
+You talk to an agent on channels such as Telegram, Slack, WhatsApp or email. Once your first
+channel is connected and you are approved on it, changes that could weaken your security need a
+6-digit code that your firewall sends you on that channel. ControlClaw's servers can ask for a
+change, but they cannot confirm it. See [Confirmation codes](/docs/confirmation-codes).
+
+<Callout type="info" title="What this protects against">
+  The goal is that your existing agents stay sealed even if ControlClaw itself is broken into. It
+  does not mean ControlClaw can never do anything wrong. The pages below say where the limits are.
+</Callout>
+
+## Start here
+
+<Cards>
+  <Card title="The firewall" href="/docs/firewall" description="What it checks, what it holds back, and what it records." />
+  <Card title="Channels" href="/docs/channels" description="How you talk to an agent, and how to connect the first channel." />
+  <Card title="Confirmation codes" href="/docs/confirmation-codes" description="Why some changes need a code, and how to approve one." />
+  <Card title="Connect Claude and other MCP apps" href="/docs/mcp" description="Let an app like Claude read and change ControlClaw for you." />
+</Cards>

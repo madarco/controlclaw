@@ -1,0 +1,1 @@
+ALTER TABLE "vm" ADD COLUMN "ansible_source" jsonb;

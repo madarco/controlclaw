@@ -1,0 +1,1 @@
+CREATE INDEX "vm_org_role_idx" ON "vm" USING btree ("organization_id","role","status");

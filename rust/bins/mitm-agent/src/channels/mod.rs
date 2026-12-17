@@ -467,6 +467,11 @@ pub fn register(reg: &mut Registry, app: &Arc<App>) {
         let l = l.clone();
         async move { finish(l.push(p).await) }
     });
+    let l = llm.clone();
+    reg.commands.handle("llm.check", move |p| {
+        let l = l.clone();
+        async move { finish(l.check(p).await) }
+    });
 
     contracts_fill::feature(app, "included_ai", || true);
     // `credentials` in the beat's inventory: the model credentials, by id and provider.
@@ -476,7 +481,9 @@ pub fn register(reg: &mut Registry, app: &Arc<App>) {
             l.summary()
                 .0
                 .iter()
-                .map(|c| json!({"id": c.id, "provider": c.provider}))
+                // `failed`: whether it needs a new sign-in or key, every beat, so a report the
+                // console missed is not the only word of it (T-famfix).
+                .map(|c| json!({"id": c.id, "provider": c.provider, "failed": c.failed.is_some()}))
                 .collect(),
         )
     });
@@ -596,11 +603,50 @@ pub fn register(reg: &mut Registry, app: &Arc<App>) {
         },
     );
 
+    // A model call the proxy saw refused (`model_error: auth`) gets its credential checked on the
+    // next pass (T-famfix): one refusal is enough to find out, where the problems wait for three.
+    if let Some(core) = crate::core::core()
+        && let Ok(mut w) = core.traffic_watchers.lock()
+    {
+        let l = llm.clone();
+        w.push(Arc::new(move |records: &[Value]| {
+            for r in records {
+                if r.get("model_error").and_then(Value::as_str) == Some("auth")
+                    && let Some(host) = r.get("host").and_then(Value::as_str)
+                {
+                    l.refused_on(host);
+                }
+            }
+        }));
+    }
     let l = llm.clone();
     let every = Duration::from_millis(env_ms("LLM_REFRESH_POLL_MS", 60_000).max(1));
     tokio::spawn(async move {
+        // Each pass runs in a task of its own and is waited for at most 5 minutes. It is not
+        // cancelled: a refresh cut between the token endpoint's answer and its save would lose the
+        // sign-in, since the endpoint rotates the refresh token. The part that can hang (the sync
+        // after a change) has its own bound inside (`Llm::credentials_changed`), so a pass ends and
+        // its flag (`refreshing`, `verifying`) is let go; a pass still running is skipped by the next.
+        let bound = Duration::from_secs(5 * 60);
         loop {
-            l.refresh_due().await;
+            let refresh = tokio::spawn({
+                let l = l.clone();
+                async move { l.refresh_due().await }
+            });
+            match tokio::time::timeout(bound, refresh).await {
+                Err(_) => tracing::error!("[llm] a token refresh pass did not finish in 5 minutes"),
+                Ok(Err(e)) => tracing::error!("[llm] a token refresh pass failed: {e}"),
+                Ok(Ok(())) => {}
+            }
+            let verify = tokio::spawn({
+                let l = l.clone();
+                async move { l.verify_due().await }
+            });
+            match tokio::time::timeout(bound, verify).await {
+                Err(_) => tracing::error!("[llm] a credential check pass did not finish in 5 minutes"),
+                Ok(Err(e)) => tracing::error!("[llm] a credential check pass failed: {e}"),
+                Ok(Ok(())) => {}
+            }
             tokio::time::sleep(every).await;
         }
     });

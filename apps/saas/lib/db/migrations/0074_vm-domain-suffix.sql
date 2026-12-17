@@ -1,0 +1,11 @@
+-- T-105, a box's hostname suffix lives on its own row (apps/saas/docs/features/agent-access.md).
+--
+-- Additive: one new column with a constant default, so Postgres records the default instead of
+-- rewriting the table, and every existing row reads `vm.controlclaw.com` — the suffix every box
+-- created before this change really has. New boxes get `NEXT_PUBLIC_VM_DOMAIN_SUFFIX` written
+-- explicitly at insert, so the default only ever speaks for old rows (and for a release that
+-- predates this column, which inserts without it and keeps making old-suffix boxes).
+--
+-- `IF NOT EXISTS` because previews can share one database and a renumbered branch is
+-- applied a second time.
+ALTER TABLE "vm" ADD COLUMN IF NOT EXISTS "domain_suffix" text DEFAULT 'vm.controlclaw.com' NOT NULL;

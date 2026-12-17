@@ -1,0 +1,1 @@
+ALTER TABLE "skill_apply" ADD COLUMN "install" jsonb;

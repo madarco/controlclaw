@@ -1,0 +1,17 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "---Start here---",
+    "index",
+    "---Security---",
+    "firewall",
+    "confirmation-codes",
+    "---Using your agents---",
+    "channels",
+    "mcp",
+    "sign-up-for-agents",
+    "---Self-hosting guides---",
+    "guides/deploy",
+    "guides/openclaw-firewall-skill"
+  ]
+}

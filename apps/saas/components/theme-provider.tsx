@@ -1,0 +1,9 @@
+"use client";
+
+import * as React from "react";
+import { ThemeProvider as NextThemesProvider } from "next-themes";
+
+export type Theme = "light" | "dark";
+export function ThemeProvider({ children, ...props }: { children: React.ReactNode; [key: string]: any }) {
+  return <NextThemesProvider {...props}>{children}</NextThemesProvider>;
+}

@@ -1099,6 +1099,57 @@
         }
       }
     },
+    "/api/llm/keys/{provider}/check": {
+      "post": {
+        "operationId": "postLlmKeysProviderCheck",
+        "tags": [
+          "llm"
+        ],
+        "summary": "Check a provider's key now: the firewall makes one request with it that changes nothing",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused: `{error}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoBody"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/activity": {
       "get": {
         "operationId": "getActivity",

@@ -1,0 +1,1 @@
+ALTER TABLE "agent_meetings" ADD COLUMN "pending_instructions_ciphertext" text;

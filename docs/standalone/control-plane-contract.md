@@ -417,6 +417,7 @@ In the table below:
 | `llm.confirm` | `Confirm` | `Confirm` | same |
 | `llm.cancel` | `{changeId?}` | `Cancel` | same |
 | `llm.push` | `{vmId, name?, hostname?, embeddings?, refresh?, providerBlocks?}` | `llm::Push` | same |
+| `llm.check` | `{credentialId}`: try the key at its provider (one request that changes nothing), or refresh a sign-in; `data` is `{known, result: ok\|limited\|refused\|error\|unreachable\|unchecked\|unknown, httpStatus?, message?}` | `llm::Check` | same |
 | `logins.read` | `{}` | `Empty` | `integrations/logins/firewall.rs` |
 | `logins.propose` | `{changeId, id, action: update\|delete, name?, sites?, vmIds?, mode?}` | `logins::Propose` | same |
 | `logins.confirm` | `{id, changeId, code}` | `logins::Confirm` | same |

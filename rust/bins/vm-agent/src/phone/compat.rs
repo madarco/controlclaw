@@ -27,7 +27,7 @@ pub struct Patch {
 #[serde(rename_all = "camelCase")]
 struct Compat {
     /// Each reviewed admission build's digest, and the export its bundler gave
-    /// `tryBeginGatewayIndependentRootWorkAdmission` (`A` in 2026.11.3 and 11.4, `k` in 11.5).
+    /// `tryBeginGatewayIndependentRootWorkAdmission` (`A` in 2026.11.3 and 11.4, `k` in 11.5 and 12.6).
     admission_exports: BTreeMap<String, String>,
     no_reply_text: String,
     patches: Vec<Patch>,
@@ -120,7 +120,8 @@ pub fn patch_plugin(install_path: &Path) -> Result<(), String> {
 static BUILD_HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"-[A-Za-z0-9_-]{8}(\.mjs["'])"#).expect("regex"));
 static ADMISSION_FILE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^gateway-work-admission-[A-Za-z0-9_-]{8}\.mjs$").expect("regex"));
-/// From OpenClaw 2026.11.5 the admission module keeps its state in a module of its own.
+/// OpenClaw 2026.11.5 keeps the admission state in a module of its own; 2026.12.6 has it back in the
+/// admission module.
 static ADMISSION_STATE_FILE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^gateway-work-admission-state-[A-Za-z0-9_-]{8}\.mjs$").expect("regex"));
 
@@ -171,6 +172,29 @@ pub fn resolve_admission(dir: &Path) -> Result<PathBuf, &'static str> {
 /// reviewed builds.
 pub fn phone_admission_ok(source: &str, state: Option<&str>) -> bool {
     COMPAT.admission_exports.contains_key(&admission_digest(source, state))
+}
+
+/// Whether an earlier release patched this plugin and a later reviewed stage is waiting: some file is
+/// at the starting digest of a stage that is not its first. A plugin nobody patched (no phone set up)
+/// is not, and is left as OpenClaw installed it.
+pub fn patched_earlier(plugin_dir: &Path) -> bool {
+    let mut names: Vec<&str> = Vec::new();
+    for p in patches() {
+        if !names.contains(&p.file.as_str()) {
+            names.push(&p.file);
+        }
+    }
+    names.into_iter().any(|name| {
+        let Ok(raw) = std::fs::read(plugin_dir.join("dist").join(".setup").join(name)) else {
+            return false;
+        };
+        let digest = sha256_hex(&String::from_utf8_lossy(&raw));
+        patches()
+            .iter()
+            .filter(|p| p.file == name)
+            .skip(1)
+            .any(|p| p.before == digest)
+    })
 }
 
 /// `phonePluginItem` for the health check, with the plugin installed at `plugin_dir`: `ok` when
@@ -300,10 +324,10 @@ mod tests {
             }
             last.insert(&p.file, &p.after);
         }
-        // Voice-call 2026.11.3 on four files, and one later stage on the consult's file (the
-        // admission builds of OpenClaw 2026.11.5), so a plugin patched by the release before goes on
-        // from where it is.
-        assert_eq!(patches().len(), 5);
+        // Voice-call 2026.11.3 on four files, and two later stages on the consult's file (the
+        // admission builds of OpenClaw 2026.11.5, then 2026.12.6), so a plugin patched by an earlier
+        // release goes on from where it is.
+        assert_eq!(patches().len(), 6);
         let files: std::collections::HashSet<&str> = patches().iter().map(|p| p.file.as_str()).collect();
         assert_eq!(files.len(), 4);
         assert!(no_reply_text().starts_with("Sorry"));
@@ -384,7 +408,7 @@ mod tests {
         for name in ["phone-admission.fixture.txt", "phone-admission-2026.9.35.fixture.txt"] {
             assert!(!phone_admission_ok(&fixture(name), None), "{name}");
         }
-        assert_eq!(COMPAT.admission_exports.len(), 2);
+        assert_eq!(COMPAT.admission_exports.len(), 3);
     }
 
     /// OpenClaw 2026.11.5 moved the admission state to a module of its own and minified the names;
@@ -426,9 +450,39 @@ mod tests {
         assert_eq!(admission_status(&dir.path().join("none")), Err("missing"));
     }
 
+    /// OpenClaw 2026.12.6 has the state back in the admission module (no state module) and
+    /// minifies it; `tryBeginGatewayIndependentRootWorkAdmission` and what it calls are the 11.5
+    /// code, and its export is still `k`.
+    #[test]
+    fn admission_2026_12_6() {
+        let source = fixture("phone-admission-2026.12.6.fixture.txt");
+        assert!(phone_admission_ok(&source, None));
+        assert_eq!(
+            COMPAT
+                .admission_exports
+                .get(&admission_digest(&source, None))
+                .map(String::as_str),
+            Some("k")
+        );
+        assert!(source.contains("tryBeginGatewayIndependentRootWorkAdmission as k,"));
+        assert!(source.contains("tryBeginGatewayPreparedRestartRootWorkAdmission as A,"));
+        assert!(source.contains(
+            "function tryBeginGatewayIndependentRootWorkAdmission(e=`independent`,t={}){if(isGatewayWorkAdmissionClosed())return null;return createGatewayRootWorkAdmission(e,t.detachedWork===true)}"
+        ));
+        // With 11.5's state module beside it, it is not a reviewed build.
+        let state = fixture("phone-admission-state-2026.11.5.fixture.txt");
+        assert!(!phone_admission_ok(&source, Some(&state)));
+        let dir = tempfile::tempdir().expect("dir");
+        let main = dir.path().join("gateway-work-admission-4HaMhKeC.mjs");
+        std::fs::write(&main, &source).expect("file");
+        assert_eq!(resolve_admission(dir.path()), Ok(main));
+        std::fs::write(dir.path().join("gateway-work-admission-state-X3ZM0tLe.mjs"), &state).expect("file");
+        assert_eq!(admission_status(dir.path()), Err("mismatch"));
+    }
+
     /// The patched consult, at its last stage, checks the same builds and imports the export each
-    /// gives `tryBeginGatewayIndependentRootWorkAdmission` (`A` in 11.3/11.4, `k` in 11.5; it was
-    /// `E` up to 9.37).
+    /// gives `tryBeginGatewayIndependentRootWorkAdmission` (`A` in 11.3/11.4, `k` in 11.5 and 12.6;
+    /// it was `E` up to 9.37).
     #[test]
     fn the_consult_stage_checks_the_reviewed_digests() {
         let map = serde_json::to_string(&COMPAT.admission_exports).expect("json");
@@ -447,15 +501,41 @@ mod tests {
         assert!(consult.contains("const { [admissionExport]: beginPhoneConsult } = await import(admissionPath);"));
     }
 
-    /// The stock voice-call 2026.11.3 file goes through both stages, and a file patched by the
-    /// release before (its first stage only) is brought to the same result.
+    /// Only a plugin an earlier release patched is caught up: not a missing or unknown file, and the
+    /// rule reads the later stages' starting digests only (a stock file and the last stage are not).
+    #[test]
+    fn only_a_plugin_patched_before_is_caught_up() {
+        let steps: Vec<&Patch> = patches()
+            .iter()
+            .filter(|p| p.file.starts_with("runtime-entry-"))
+            .collect();
+        let dir = tempfile::tempdir().expect("dir");
+        assert!(!patched_earlier(dir.path()), "no files");
+        let setup = dir.path().join("dist").join(".setup");
+        std::fs::create_dir_all(&setup).expect("dir");
+        std::fs::write(setup.join(&steps[0].file), "unknown").expect("file");
+        assert!(!patched_earlier(dir.path()), "an unknown file");
+        let later: Vec<&str> = steps.iter().skip(1).map(|s| s.before.as_str()).collect();
+        assert!(
+            !later.contains(&steps[0].before.as_str()),
+            "a stock file is not caught up"
+        );
+        assert!(
+            !later.contains(&steps[2].after.as_str()),
+            "the last stage is not caught up"
+        );
+    }
+
+    /// The stock voice-call 2026.11.3 file goes through every stage, and a file patched by an
+    /// earlier release (its first stage, or the first two) is brought to the same result.
     #[test]
     fn the_consult_file_reaches_its_last_stage() {
         let steps: Vec<&Patch> = patches()
             .iter()
             .filter(|p| p.file.starts_with("runtime-entry-"))
             .collect();
-        assert_eq!(steps.len(), 2);
+        assert_eq!(steps.len(), 3);
         assert_eq!(steps[1].before, steps[0].after);
+        assert_eq!(steps[2].before, steps[1].after);
     }
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "org_update_settings" ADD COLUMN "auto_update_default" boolean DEFAULT false NOT NULL;

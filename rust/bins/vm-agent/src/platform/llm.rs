@@ -583,19 +583,31 @@ impl LlmService {
         // The refused writes last, once for all of them: the model order above is written while
         // the gateway runs, and it reads both as it starts again.
         let mut restarted = false;
+        // Someone stopped OpenClaw on purpose: it reads the credentials when they start it.
+        let mut stopped_on_purpose = false;
         if !held.is_empty() {
             let writes: Vec<CliWrite> = held.iter().map(|h| h.2.clone()).collect();
-            let run = || (self.deps.offline)(self.deps.clone(), self.bin.clone(), writes);
+            let run = (self.deps.offline)(self.deps.clone(), self.bin.clone(), writes);
             let q = QueueOptions {
                 max_queue_wait: Some(cli_wait()),
                 ..QueueOptions::default()
             };
+            // Detached: OpenClaw is stopped for these writes, and the queue stays held until they
+            // and its start are done, also when the firewall's call ends first. Otherwise the next
+            // config write would go in while the gateway is down.
             let outcome = match self.deps.client() {
-                Some(w) => w.file_write(run, q).await,
-                None => run().await,
+                Some(w) => w
+                    .file_write_detached(run, q)
+                    .await
+                    .unwrap_or_else(|| Err("The credential writes stopped unexpectedly.".into())),
+                None => run.await,
             };
             match outcome {
-                Ok(Offline { results, started }) => {
+                Ok(Offline {
+                    results,
+                    started,
+                    left_stopped,
+                }) => {
                     let mut results = results.into_iter();
                     for (ok, name, _) in held {
                         match results.next() {
@@ -606,6 +618,7 @@ impl LlmService {
                         }
                     }
                     match started {
+                        Ok(()) if left_stopped => stopped_on_purpose = true,
                         Ok(()) => restarted = true,
                         Err(e) => failed.push(("restart".into(), e)),
                     }
@@ -625,7 +638,7 @@ impl LlmService {
             let ids: Vec<&str> = input.credentials.iter().map(|c| c.profile_id.as_str()).collect();
             // Started again after the writes, it read them as it started; one that did not start
             // is not restarted either (failed above).
-            let stopped = !restarted && failed.iter().any(|f| f.0 == "restart");
+            let stopped = stopped_on_purpose || (!restarted && failed.iter().any(|f| f.0 == "restart"));
             if restarted || (!stopped && self.restart_if_auth_stale(&ids).await) {
                 applied.push("restart".into());
             }
@@ -1067,6 +1080,7 @@ pub(crate) mod tests {
                     Ok(Offline {
                         results: vec![Ok("Auth profile: x".to_string()); n],
                         started: Ok(()),
+                        left_stopped: false,
                     })
                 })
             }),
@@ -1242,6 +1256,7 @@ pub(crate) mod tests {
                 Ok(Offline {
                     results: vec![Ok(String::new()); n],
                     started: Err("Job for openclaw.service failed".into()),
+                    left_stopped: false,
                 })
             })
         });

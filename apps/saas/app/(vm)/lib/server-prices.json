@@ -1,0 +1,292 @@
+{
+  "fetchedAt": "2026-11-07T21:06:19.750Z",
+  "currency": "USD",
+  "markup": 1.3,
+  "hetzner": {
+    "ipv4Note": "primary IPv4, one per server",
+    "locations": {
+      "nbg1": {
+        "small": {
+          "type": "cx23",
+          "serverUsd": 6.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 7.09,
+          "priceUsd": 9.22
+        },
+        "standard": {
+          "type": "cx33",
+          "serverUsd": 9.99,
+          "ipv4Usd": 0.6,
+          "costUsd": 10.59,
+          "priceUsd": 13.77
+        },
+        "large": {
+          "type": "cx43",
+          "serverUsd": 18.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 19.09,
+          "priceUsd": 24.82
+        }
+      },
+      "fsn1": {
+        "small": {
+          "type": "cx23",
+          "serverUsd": 6.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 7.09,
+          "priceUsd": 9.22
+        },
+        "standard": {
+          "type": "cx33",
+          "serverUsd": 9.99,
+          "ipv4Usd": 0.6,
+          "costUsd": 10.59,
+          "priceUsd": 13.77
+        },
+        "large": {
+          "type": "cx43",
+          "serverUsd": 18.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 19.09,
+          "priceUsd": 24.82
+        }
+      },
+      "hel1": {
+        "small": {
+          "type": "cx23",
+          "serverUsd": 6.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 7.09,
+          "priceUsd": 9.22
+        },
+        "standard": {
+          "type": "cx33",
+          "serverUsd": 9.99,
+          "ipv4Usd": 0.6,
+          "costUsd": 10.59,
+          "priceUsd": 13.77
+        },
+        "large": {
+          "type": "cx43",
+          "serverUsd": 18.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 19.09,
+          "priceUsd": 24.82
+        }
+      },
+      "ash": {
+        "small": {
+          "type": "cpx21",
+          "serverUsd": 37.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 38.09,
+          "priceUsd": 49.52
+        },
+        "standard": {
+          "type": "cpx31",
+          "serverUsd": 73.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 74.09,
+          "priceUsd": 96.32
+        },
+        "large": {
+          "type": "cpx41",
+          "serverUsd": 141.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 142.09,
+          "priceUsd": 184.72
+        }
+      },
+      "hil": {
+        "small": {
+          "type": "cpx21",
+          "serverUsd": 37.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 38.09,
+          "priceUsd": 49.52
+        },
+        "standard": {
+          "type": "cpx31",
+          "serverUsd": 73.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 74.09,
+          "priceUsd": 96.32
+        },
+        "large": {
+          "type": "cpx41",
+          "serverUsd": 141.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 142.09,
+          "priceUsd": 184.72
+        }
+      },
+      "sin": {
+        "small": {
+          "type": "cpx21",
+          "serverUsd": 21.99,
+          "ipv4Usd": 0.6,
+          "costUsd": 22.59,
+          "priceUsd": 29.37
+        },
+        "standard": {
+          "type": "cpx31",
+          "serverUsd": 38.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 39.09,
+          "priceUsd": 50.82
+        },
+        "large": {
+          "type": "cpx41",
+          "serverUsd": 65.49,
+          "ipv4Usd": 0.6,
+          "costUsd": 66.09,
+          "priceUsd": 85.92
+        }
+      }
+    }
+  },
+  "aws": {
+    "diskGb": 40,
+    "regions": {
+      "us-east-1": {
+        "small": {
+          "type": "t3.medium",
+          "serverUsd": 30.37,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.2,
+          "costUsd": 37.22,
+          "priceUsd": 48.39
+        },
+        "standard": {
+          "type": "t3.large",
+          "serverUsd": 60.74,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.2,
+          "costUsd": 67.59,
+          "priceUsd": 87.87
+        },
+        "large": {
+          "type": "t3.xlarge",
+          "serverUsd": 121.47,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.2,
+          "costUsd": 128.32,
+          "priceUsd": 166.82
+        }
+      },
+      "eu-west-2": {
+        "small": {
+          "type": "t3.medium",
+          "serverUsd": 34.46,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.71,
+          "costUsd": 41.82,
+          "priceUsd": 54.37
+        },
+        "standard": {
+          "type": "t3.large",
+          "serverUsd": 68.91,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.71,
+          "costUsd": 76.27,
+          "priceUsd": 99.15
+        },
+        "large": {
+          "type": "t3.xlarge",
+          "serverUsd": 137.82,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.71,
+          "costUsd": 145.18,
+          "priceUsd": 188.73
+        }
+      },
+      "eu-central-1": {
+        "small": {
+          "type": "t3.medium",
+          "serverUsd": 35.04,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.81,
+          "costUsd": 42.5,
+          "priceUsd": 55.25
+        },
+        "standard": {
+          "type": "t3.large",
+          "serverUsd": 70.08,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.81,
+          "costUsd": 77.54,
+          "priceUsd": 100.8
+        },
+        "large": {
+          "type": "t3.xlarge",
+          "serverUsd": 140.16,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.81,
+          "costUsd": 147.62,
+          "priceUsd": 191.91
+        }
+      },
+      "ap-southeast-1": {
+        "small": {
+          "type": "t3.medium",
+          "serverUsd": 38.54,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.84,
+          "costUsd": 46.03,
+          "priceUsd": 59.84
+        },
+        "standard": {
+          "type": "t3.large",
+          "serverUsd": 77.09,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.84,
+          "costUsd": 84.58,
+          "priceUsd": 109.95
+        },
+        "large": {
+          "type": "t3.xlarge",
+          "serverUsd": 154.18,
+          "ipv4Usd": 3.65,
+          "diskUsd": 3.84,
+          "costUsd": 161.67,
+          "priceUsd": 210.17
+        }
+      }
+    }
+  },
+  "stripeGroups": {
+    "hetzner-eu": {
+      "locations": [
+        "nbg1",
+        "fsn1",
+        "hel1"
+      ],
+      "cents": {
+        "small": 922,
+        "standard": 1377,
+        "large": 2482
+      }
+    },
+    "hetzner-us": {
+      "locations": [
+        "ash",
+        "hil"
+      ],
+      "cents": {
+        "small": 4952,
+        "standard": 9632,
+        "large": 18472
+      }
+    },
+    "hetzner-sin": {
+      "locations": [
+        "sin"
+      ],
+      "cents": {
+        "small": 2937,
+        "standard": 5082,
+        "large": 8592
+      }
+    }
+  }
+}

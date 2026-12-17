@@ -1,0 +1,1 @@
+ALTER TABLE "vm" ADD COLUMN "samples_seen_at" timestamp;

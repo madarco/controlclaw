@@ -424,7 +424,7 @@ function callbackLines(io: Io, r: ConsoleRecord, callback: string | undefined, a
   if (r.quickTunnel) {
     io.out("The quick tunnel puts the whole console on the internet at that address: /setup (which needs the token above), the sign-in page and its APIs. Cloudflare's servers and the cloudflared container see every request in clear, sessions and passwords included. For trying it only: use --public-url with a name of your own for real use.");
   }
-  io.out("Next: Settings → Docker servers → This machine, then New agent.");
+  io.out("Next: Private cloud → This machine, then New agent.");
 }
 
 /** A box the console's database names (apps/saas/docker/count-boxes.cjs). */

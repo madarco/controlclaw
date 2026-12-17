@@ -1,0 +1,319 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* The console theme lives in the shared UI package. The console scans the package from console.css;
+   the firewall and box pages, which import this file too, list the package files they use. */
+@import "@controlclaw/console-ui/theme.css";
+
+/* Marketing and magicui animations (the site, not the console). */
+@theme inline {
+  --animate-shine: shine var(--duration) infinite linear;
+
+  @keyframes shine {
+    0% {
+      background-position: 0% 0%;
+    }
+
+    50% {
+      background-position: 100% 100%;
+    }
+
+    to {
+      background-position: 0% 0%;
+    }
+  }
+
+  --animate-aurora: aurora 8s ease-in-out infinite alternate;
+
+  @keyframes aurora {
+    0% {
+      backgroundPosition: 0% 50%;
+      transform: rotate(-5deg) scale(0.9);
+    }
+
+    25% {
+      backgroundPosition: 50% 100%;
+      transform: rotate(5deg) scale(1.1);
+    }
+
+    50% {
+      backgroundPosition: 100% 50%;
+      transform: rotate(-3deg) scale(0.95);
+    }
+
+    75% {
+      backgroundPosition: 50% 0%;
+      transform: rotate(3deg) scale(1.05);
+    }
+
+    100% {
+      backgroundPosition: 0% 50%;
+      transform: rotate(-5deg) scale(0.9);
+    }
+  }
+
+  --animate-shiny-text: shiny-text 8s infinite;
+
+  @keyframes shiny-text {
+
+    0%,
+    90%,
+    100% {
+      background-position: calc(-100% - var(--shiny-width)) 0;
+    }
+
+    30%,
+    60% {
+      background-position: calc(100% + var(--shiny-width)) 0;
+    }
+  }
+
+  --animate-line-shadow: line-shadow 15s linear infinite;
+
+  @keyframes line-shadow {
+    0% {
+      background-position: 0 0;
+    }
+
+    100% {
+      background-position: 100% -100%;
+    }
+  }
+
+  --animate-marquee-horizontal: marquee-horizontal var(--marquee-duration) infinite linear;
+
+  --animate-marquee-vertical: marquee-vertical var(--marquee-duration) infinite linear;
+
+  --animate-orbit: orbit calc(var(--duration) * 1s) linear infinite
+;
+  @keyframes marquee-horizontal {
+  from {
+    transform: translateX(0);}
+  to {
+    transform: translateX(calc(-100% - var(--marquee-gap)));}}
+  @keyframes marquee-vertical {
+  from {
+    transform: translateY(0);}
+  to {
+    transform: translateY(calc(-100% - var(--marquee-gap)));}}
+  @keyframes orbit {
+  0% {
+    transform: rotate(calc(var(--angle) * 1deg)) translateY(calc(var(--radius) * 1px)) rotate(calc(var(--angle) * -1deg));}
+  100% {
+    transform: rotate(calc(var(--angle) * 1deg + 360deg)) translateY(calc(var(--radius) * 1px)) rotate(calc((var(--angle) * -1deg) - 360deg));}}}
+
+:root {
+  --diff-background-color: initial;
+  --diff-text-color: initial;
+  --diff-font-family: Consolas, Courier, monospace;
+  --diff-selection-background-color: #b3d7ff;
+  --diff-selection-text-color: var(--diff-text-color);
+  --diff-gutter-insert-background-color: #d6fedb;
+  --diff-gutter-insert-text-color: var(--diff-text-color);
+  --diff-gutter-delete-background-color: #fadde0;
+  --diff-gutter-delete-text-color: var(--diff-text-color);
+  --diff-gutter-selected-background-color: #fffce0;
+  --diff-gutter-selected-text-color: var(--diff-text-color);
+  --diff-code-insert-background-color: #eaffee;
+  --diff-code-insert-text-color: var(--diff-text-color);
+  --diff-code-delete-background-color: #fdeff0;
+  --diff-code-delete-text-color: var(--diff-text-color);
+  --diff-code-insert-edit-background-color: #c0dc91;
+  --diff-code-insert-edit-text-color: var(--diff-text-color);
+  --diff-code-delete-edit-background-color: #f39ea2;
+  --diff-code-delete-edit-text-color: var(--diff-text-color);
+  --diff-code-selected-background-color: #fffce0;
+  --diff-code-selected-text-color: var(--diff-text-color);
+  --diff-omit-gutter-line-color: #cb2a1d;
+}
+
+.diff {
+  background-color: var(--diff-background-color);
+  border-collapse: collapse;
+  color: var(--diff-text-color);
+  table-layout: fixed;
+  width: 100%;
+}
+
+.diff::-moz-selection {
+  background-color: #b3d7ff;
+  background-color: var(--diff-selection-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-selection-text-color);
+}
+
+.diff::selection {
+  background-color: #b3d7ff;
+  background-color: var(--diff-selection-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-selection-text-color);
+}
+
+.diff td {
+  padding-bottom: 0;
+  padding-top: 0;
+  vertical-align: top;
+}
+
+.diff-line {
+  font-family: Consolas, Courier, monospace;
+  font-family: var(--diff-font-family);
+  line-height: 1.5;
+}
+
+.diff-gutter>a {
+  color: inherit;
+  display: block;
+}
+
+.diff-gutter {
+  cursor: pointer;
+  padding: 0 1ch;
+  text-align: right;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+
+.diff-gutter-insert {
+  background-color: #d6fedb;
+  background-color: var(--diff-gutter-insert-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-gutter-insert-text-color);
+}
+
+.diff-gutter-delete {
+  background-color: #fadde0;
+  background-color: var(--diff-gutter-delete-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-gutter-delete-text-color);
+}
+
+.diff-gutter-omit {
+  cursor: default;
+}
+
+.diff-gutter-selected {
+  background-color: #fffce0;
+  background-color: var(--diff-gutter-selected-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-gutter-selected-text-color);
+}
+
+.diff-code {
+  word-wrap: break-word;
+  padding: 0 0 0 .5em;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.diff-code-edit {
+  color: inherit;
+}
+
+.diff-code-insert {
+  background-color: #eaffee;
+  background-color: var(--diff-code-insert-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-code-insert-text-color);
+}
+
+.diff-code-insert .diff-code-edit {
+  background-color: #c0dc91;
+  background-color: var(--diff-code-insert-edit-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-code-insert-edit-text-color);
+}
+
+.diff-code-delete {
+  background-color: #fdeff0;
+  background-color: var(--diff-code-delete-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-code-delete-text-color);
+}
+
+.diff-code-delete .diff-code-edit {
+  background-color: #f39ea2;
+  background-color: var(--diff-code-delete-edit-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-code-delete-edit-text-color);
+}
+
+.diff-code-selected {
+  background-color: #fffce0;
+  background-color: var(--diff-code-selected-background-color);
+  color: var(--diff-text-color);
+  color: var(--diff-code-selected-text-color);
+}
+
+.diff-widget-content {
+  vertical-align: top;
+}
+
+.diff-gutter-col {
+  width: 7ch;
+}
+
+.diff-gutter-omit {
+  height: 0;
+}
+
+.diff-gutter-omit:before {
+  background-color: #cb2a1d;
+  background-color: var(--diff-omit-gutter-line-color);
+  content: " ";
+  display: block;
+  height: 100%;
+  margin-left: 4.6ch;
+  overflow: hidden;
+  white-space: pre;
+  width: 2px;
+}
+
+.diff-decoration {
+  line-height: 1.5;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+
+.diff-decoration-content {
+  font-family: Consolas, Courier, monospace;
+  font-family: var(--diff-font-family);
+  padding: 0;
+}
+
+@property --button-angle {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: -75deg;}
+
+a.link-animated {
+    position: relative;
+    text-decoration: none;}
+
+a.link-animated:before {
+    border-block-end: 1px solid;
+    content: '';
+    inset: 0;
+    position: absolute;
+    transform: scaleX(0);
+    transform-origin: right;
+    transition: transform 0.3s ease-in-out;}
+
+a.link-animated:hover::before {
+    transform: scaleX(1);
+    transform-origin: left;}
+
+/* The support chat's bubble (64px, 20px from the bottom right) would cover the newest toast. While
+   it is on screen, toasts start above it. ChatwootWidget sets the attribute. */
+html[data-support-chat] [data-sonner-toaster][data-y-position="bottom"] {
+  --offset-bottom: 96px !important;
+  --mobile-offset-bottom: 96px !important;
+}
+
+/* A running tour dims the page and spotlights one part of it; on a phone the bubble lands on the
+   spotlighted card. Out of the way until the tour ends. */
+body:has([data-testid="tour-overlay"]) .woot--bubble-holder {
+  display: none;
+}

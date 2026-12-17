@@ -201,6 +201,14 @@ pub fn box_software(app: &App, console_mcp: bool, doctor_fingerprint: Option<&st
     }
     if !brain {
         features.extend(AGENT_FEATURES);
+        // Whether meetings can run here: the role installs the Meet patch only where they can
+        // (Ansible openclaw_meetings_enabled). `meet_check` says this build reports it; the console
+        // reads an older build's meetings from its OpenClaw version instead.
+        features.push("meet_check");
+        // The same file the meeting service checks before a join (`Deps::meet_patch`).
+        if !Path::new(crate::meetings::service::MEET_PATCH).exists() {
+            features.push("meetings_off");
+        }
     } else {
         // Outside AI apps on the brain's own MCP address (gbrain/oauth.rs).
         features.push("brain_clients");

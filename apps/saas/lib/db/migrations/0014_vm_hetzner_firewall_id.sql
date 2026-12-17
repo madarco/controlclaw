@@ -1,0 +1,1 @@
+ALTER TABLE "vm" ADD COLUMN "hetzner_firewall_id" integer;

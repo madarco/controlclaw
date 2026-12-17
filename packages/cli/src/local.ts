@@ -13,7 +13,7 @@ import type { Sys } from "./sys.js";
  * `up --all` now runs `install`, `openclaw install` and `connect` instead.
  */
 export const PROJECT = "controlclaw-local";
-export const DEFAULT_OPENCLAW_IMAGE = "ghcr.io/openclaw/openclaw:2026.11.5";
+export const DEFAULT_OPENCLAW_IMAGE = "ghcr.io/openclaw/openclaw:2026.12.6";
 export const AGENTS_SUBNET = "172.31.251.0/24";
 export const OUTSIDE_SUBNET = "172.31.252.0/24";
 export const FW_AGENTS_IP = "172.31.251.2";

@@ -235,6 +235,7 @@ actions! {
     "kill.engage" => Both(kill::Engage),
     "kill.release" => Both(kill::Release),
     "llm.cancel" => Both(Cancel),
+    "llm.check" => Both(llm::Check),
     "llm.confirm" => Both(Confirm),
     "llm.propose" => Both(llm::Propose),
     "llm.push" => Both(llm::Push),

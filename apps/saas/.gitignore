@@ -1,0 +1,8 @@
+fake-mitm.log
+.vercel
+
+# The app logos, copied from packages/console-ui/connector-icons by next.config.ts
+/public/connector-icons/
+
+# The agent box pages scripts/build-box-files.mjs builds (scripts/deploy-vm-agent.sh stages them).
+/dist-box/

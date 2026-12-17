@@ -53,6 +53,60 @@ fn a_beat_never_gets_a_command() {
 }
 
 #[test]
+fn a_beat_marks_a_model_key_the_firewall_found_refused_and_working_again() {
+    let p = plane();
+    p.db.lock()
+        .execute(
+            "INSERT INTO llm_keys (id, provider, hint, placeholder, state, created_at, updated_at)
+             VALUES ('k1', 'openai', 'a1b2', 'sk-cc-x', 'active', 1, 1), ('k2', 'openrouter', 'c3d4', 'sk-cc-y', 'active', 1, 1)",
+            [],
+        )
+        .expect("keys");
+    let key = |id: &str| -> (String, Option<String>) {
+        p.db.lock()
+            .query_row("SELECT state, last_error FROM llm_keys WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .expect("key")
+    };
+    let refused = json!({"proxy": "active", "results": [
+        {"command_id": "llm.refresh:k1", "ok": false, "status": "failed", "message": "OpenAI no longer accepts this key. Add a new key."},
+        {"command_id": "agent.restart:1", "ok": true, "status": "done", "message": ""},
+    ]});
+    assert_eq!(call(&p, "fw", "POST", "/firewall", "", Some(refused)).status, 200);
+    assert_eq!(
+        key("k1"),
+        (
+            "failed".into(),
+            Some("OpenAI no longer accepts this key. Add a new key.".into())
+        )
+    );
+    assert_eq!(key("k2").0, "active");
+
+    // a report that went missing: the inventory still says so
+    let held = json!({"proxy": "active", "inventory": {"credentials": [
+        {"id": "k1", "provider": "openai", "failed": true}, {"id": "k2", "provider": "openrouter", "failed": true},
+    ]}});
+    call(&p, "fw", "POST", "/firewall", "", Some(held));
+    assert_eq!(
+        key("k1").1.as_deref(),
+        Some("OpenAI no longer accepts this key. Add a new key."),
+        "already failed: left alone"
+    );
+    assert_eq!(
+        key("k2"),
+        (
+            "failed".into(),
+            Some("The provider no longer accepts this key. Add a new key.".into())
+        )
+    );
+
+    let works = json!({"proxy": "active", "results": [{"command_id": "llm.refresh:k1", "ok": true, "status": "applied", "message": ""}]});
+    call(&p, "fw", "POST", "/firewall", "", Some(works));
+    assert_eq!(key("k1"), ("active".into(), None));
+}
+
+#[test]
 fn activity_is_rolled_up_by_hour_once() {
     let p = plane();
     // The hour before this one, so no record of the test crosses an hour or the clamp.

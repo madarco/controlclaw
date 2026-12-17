@@ -1,0 +1,1 @@
+ALTER TABLE "exit_allowance" ADD COLUMN "pending_change_id" text;

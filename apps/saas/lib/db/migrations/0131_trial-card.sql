@@ -1,0 +1,1 @@
+ALTER TABLE "org_billing" ADD COLUMN "trial_card_fingerprint" text;

@@ -42,3 +42,9 @@ steps:
       action: llm.push
       payload: {vmId: vm_unknown}
       result: {ok: true, status: applied, data: {vmId: vm_unknown, applied: [], failed: []}}
+  - name: a check of a credential this firewall does not hold
+    command:
+      id: c_check0
+      action: llm.check
+      payload: {credentialId: cred_unknown}
+      result: {ok: true, status: done, data: {known: false, result: unknown}}

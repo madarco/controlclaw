@@ -1,0 +1,39 @@
+# A template that uses every step kind. It is the one the runner is tested with on a real agent.
+name: sample
+description: One step of every kind, and one bundle.
+uses: [bundles/tmux]
+
+steps:
+  - id: wiki
+    openclaw.plugin:
+      id: memory-wiki
+      enabled: true
+
+  - id: thinking
+    openclaw.config:
+      path: agents.defaults.thinkingDefault
+      value: medium
+
+  - id: hubspot-access
+    controlclaw.setting:
+      tool: egress_create_rule
+      values: { matchDomain: api.hubspot.com, effect: allow }
+
+  - id: soul
+    file: { path: SOUL.md, from: files/SOUL.md, ifMissing: true }
+
+  - id: notes
+    file: { path: templates/sample-notes.md, from: files/notes.md }
+
+  - id: editor
+    line:
+      file: TOOLS.md
+      match: '^Editor: '
+      line: 'Editor: nano'
+
+  - id: greeting
+    run:
+      apply: scripts/greeting-apply.sh
+      verify: scripts/greeting-verify.sh
+    needs: [secret:HUBSPOT_TOKEN]
+    restart: openclaw

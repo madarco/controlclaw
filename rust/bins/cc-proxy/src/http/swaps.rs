@@ -669,7 +669,7 @@ impl Step for ModelAnswers {
 }
 
 impl ModelAnswers {
-    /// addon.py `classify_model_error`: `auth`, `credit` or `rate_limit` for a POST that carried a
+    /// addon.py `classify_model_error`: `auth`, `credit` or `rate_limit` for a call that carried a
     /// model credential the firewall swapped in and got a 4xx; never for the included key.
     fn model_error(&self, flow: &Flow, included: bool) -> Option<&'static str> {
         let resp = flow.response.as_ref()?;
@@ -678,9 +678,6 @@ impl ModelAnswers {
             return None;
         }
         let r = req(flow);
-        if !r.method.eq_ignore_ascii_case("POST") {
-            return None;
-        }
         let applied: Vec<&str> = flow
             .meta
             .get("applied")
@@ -703,18 +700,66 @@ impl ModelAnswers {
             .take(MODEL_ERROR_READ_MAX)
             .collect::<String>()
             .to_lowercase();
-        if status == 402 || CREDIT_MARKERS.iter().any(|m| text.contains(m)) {
-            return Some("credit");
-        }
-        if status == 401
-            || (status == 403
-                && ["authentication", "permission", "api key", "api_key"]
-                    .iter()
-                    .any(|m| text.contains(m)))
-        {
-            return Some("auth");
-        }
-        (status == 429).then_some("rate_limit")
+        classify_model_error(&r.method, status, &text)
+    }
+}
+
+/// A 401 that is about the key's permissions, not the key: a restricted OpenAI key listing the
+/// models ("insufficient permissions … missing scopes: api.model.read").
+const SCOPE_MARKERS: [&str; 2] = ["insufficient permissions", "missing scope"];
+
+/// `classify_model_error` on the answer's status and its first bytes, lowercased. A model call (a
+/// POST) is classified as before: `credit`, `auth` (401, or a 403 about the key) or `rate_limit`.
+/// Any other method counts only a 401 that is not about scopes: a sign-in the provider stopped
+/// taking is refused on every endpoint, and an agent whose model call failed once may only go on
+/// polling the account's GET endpoints (T-famfix: ChatGPT's `wham/usage`, `codex/models`).
+pub fn classify_model_error(method: &str, status: u16, text: &str) -> Option<&'static str> {
+    if !method.eq_ignore_ascii_case("POST") {
+        let scope = SCOPE_MARKERS.iter().any(|m| text.contains(m));
+        return (status == 401 && !scope).then_some("auth");
+    }
+    if status == 402 || CREDIT_MARKERS.iter().any(|m| text.contains(m)) {
+        return Some("credit");
+    }
+    if status == 401
+        || (status == 403
+            && ["authentication", "permission", "api key", "api_key"]
+                .iter()
+                .any(|m| text.contains(m)))
+    {
+        return Some("auth");
+    }
+    (status == 429).then_some("rate_limit")
+}
+
+#[cfg(test)]
+mod model_error_tests {
+    use super::classify_model_error as c;
+
+    #[test]
+    fn model_error_a_post_is_classified_as_before() {
+        assert_eq!(c("POST", 401, ""), Some("auth"));
+        assert_eq!(c("post", 403, "invalid api key"), Some("auth"));
+        assert_eq!(c("POST", 403, "forbidden"), None);
+        assert_eq!(c("POST", 402, ""), Some("credit"));
+        assert_eq!(c("POST", 400, "your credit balance is too low"), Some("credit"));
+        assert_eq!(c("POST", 429, "slow down"), Some("rate_limit"));
+        assert_eq!(c("POST", 404, ""), None);
+    }
+
+    #[test]
+    fn model_error_any_other_method_counts_a_401_only() {
+        assert_eq!(c("GET", 401, r#"{"detail":"token expired"}"#), Some("auth"));
+        assert_eq!(c("GET", 403, "invalid api key"), None);
+        assert_eq!(c("GET", 402, ""), None);
+        assert_eq!(c("GET", 429, ""), None);
+        assert_eq!(c("GET", 400, "your credit balance is too low"), None);
+    }
+
+    #[test]
+    fn model_error_a_restricted_key_listing_models_is_not_a_refusal() {
+        let text = "you have insufficient permissions for this operation. missing scopes: api.model.read";
+        assert_eq!(c("GET", 401, text), None);
     }
 }
 

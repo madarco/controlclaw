@@ -1,0 +1,1 @@
+ALTER TABLE "org_ai_quota" ADD COLUMN "carried_usd" double precision DEFAULT 0 NOT NULL;

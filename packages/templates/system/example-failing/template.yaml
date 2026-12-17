@@ -1,0 +1,17 @@
+# For tests and dev pairs only: a template whose second step always fails, to show that a failed
+# run is reported and the agent still comes up.
+name: example-failing
+description: A template with a step that fails.
+
+steps:
+  - id: note
+    title: Write a note in the workspace
+    file: { path: example-note.md, from: note.md }
+
+  - id: broken
+    title: A step that cannot work
+    run: { apply: broken.sh, verify: broken.sh }
+
+  - id: never
+    title: A step after the broken one
+    file: { path: example-never.md, from: note.md }

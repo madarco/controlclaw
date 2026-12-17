@@ -1,6 +1,7 @@
 {
  "admissionExports": {
   "7580c5e8d626a2944211eb596e40f6fb2b5739828c99e4a8591a1eadb6a5edbe": "k",
+  "ebfa61436ec0708057e449689c14da819f00bf89d6fb330cd3d6cfa7d68268a6": "k",
   "f165019b0f6e3132c236333e099fcc8ec2042734cccc72b157ee3d4fff26fd10": "A"
  },
  "noReplyText": "Sorry, I could not get an answer in time. Please ask again.",
@@ -72,6 +73,17 @@
     [
      "            const admissionSource = (await readFile(admissionPath, \"utf8\")).replace(/-[A-Za-z0-9_-]{8}(?=\\.mjs[\"'])/g, \"-BUILDHASH\");\n            if (![\"f165019b0f6e3132c236333e099fcc8ec2042734cccc72b157ee3d4fff26fd10\"].includes(createHash(\"sha256\").update(admissionSource).digest(\"hex\"))) throw new Error(\"Unsupported realtime consult runtime\");\n            const { A: beginPhoneConsult } = await import(admissionPath);",
      "            const admissionState = (await readdir(admissionDir)).filter(file => /^gateway-work-admission-state-[A-Za-z0-9_-]{8}\\.mjs$/.test(file));\n            if (admissionState.length > 1) throw new Error(\"Unsupported realtime consult runtime\");\n            const admissionCode = async path => (await readFile(path, \"utf8\")).replace(/-[A-Za-z0-9_-]{8}(?=\\.mjs[\"'])/g, \"-BUILDHASH\");\n            const admissionSource = await admissionCode(admissionPath) + (admissionState.length ? await admissionCode(admissionDir + \"/\" + admissionState[0]) : \"\");\n            const admissionExport = {\"7580c5e8d626a2944211eb596e40f6fb2b5739828c99e4a8591a1eadb6a5edbe\":\"k\",\"f165019b0f6e3132c236333e099fcc8ec2042734cccc72b157ee3d4fff26fd10\":\"A\"}[createHash(\"sha256\").update(admissionSource).digest(\"hex\")];\n            if (!admissionExport) throw new Error(\"Unsupported realtime consult runtime\");\n            const { [admissionExport]: beginPhoneConsult } = await import(admissionPath);"
+    ]
+   ]
+  },
+  {
+   "file": "runtime-entry-Cy51Uayg.mjs",
+   "before": "3919922a9d1892ecae0b3163f7aeec830e120e33e1548b365e9127178516930a",
+   "after": "42e7b307bb278ced5e94a1554c2eac89204478e590b1653b8690ecf123623868",
+   "changes": [
+    [
+     "const admissionExport = {\"7580c5e8d626a2944211eb596e40f6fb2b5739828c99e4a8591a1eadb6a5edbe\":\"k\",\"f165019b0f6e3132c236333e099fcc8ec2042734cccc72b157ee3d4fff26fd10\":\"A\"}[createHash(\"sha256\").update(admissionSource).digest(\"hex\")];\n            if (!admissionExport) throw new Error(\"Unsupported realtime consult runtime\");\n            const { [admissionExport]: beginPhoneConsult } = await import(admissionPath);",
+     "const admissionExport = {\"7580c5e8d626a2944211eb596e40f6fb2b5739828c99e4a8591a1eadb6a5edbe\":\"k\",\"ebfa61436ec0708057e449689c14da819f00bf89d6fb330cd3d6cfa7d68268a6\":\"k\",\"f165019b0f6e3132c236333e099fcc8ec2042734cccc72b157ee3d4fff26fd10\":\"A\"}[createHash(\"sha256\").update(admissionSource).digest(\"hex\")];\n            if (!admissionExport) throw new Error(\"Unsupported realtime consult runtime\");\n            const { [admissionExport]: beginPhoneConsult } = await import(admissionPath);"
     ]
    ]
   },

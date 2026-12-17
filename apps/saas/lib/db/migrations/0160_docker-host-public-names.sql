@@ -1,0 +1,1 @@
+ALTER TABLE "docker_host" ADD COLUMN "public_names" jsonb;

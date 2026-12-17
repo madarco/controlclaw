@@ -182,11 +182,20 @@ impl ConsentCodes for FakeCodes {
 }
 
 type TokenCall = (String, Vec<(String, String)>);
+/// What runs while a GET is with the "provider".
+type OnGet = Box<dyn FnOnce() + Send>;
 
 #[derive(Clone)]
 struct TokenFake {
     calls: Arc<Mutex<Vec<TokenCall>>>,
     answer: Arc<Mutex<(u16, Value)>>,
+    /// `llm.check`'s requests to a provider: (url, headers), and what they are answered.
+    gets: Arc<Mutex<Vec<TokenCall>>>,
+    get_answer: Arc<Mutex<Result<(u16, Value), String>>>,
+    /// Answers taken in order before `get_answer` (the periodic check's tests).
+    get_answers: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    /// Run while a GET is with the "provider", once.
+    on_get: Arc<Mutex<Option<OnGet>>>,
 }
 
 impl TokenFetch for TokenFake {
@@ -200,6 +209,19 @@ impl TokenFetch for TokenFake {
         let a = self.answer.lock().unwrap().clone();
         Box::pin(async move { Ok(a) })
     }
+
+    fn get(&self, url: &str, headers: Vec<(String, String)>, _: Duration) -> BoxFuture<Result<(u16, Value), String>> {
+        self.gets.lock().unwrap().push((url.into(), headers));
+        let during = self.on_get.lock().unwrap().take();
+        if let Some(f) = during {
+            f();
+        }
+        let a = match self.get_answers.lock().unwrap().pop_front() {
+            Some(a) => Ok(a),
+            None => self.get_answer.lock().unwrap().clone(),
+        };
+        Box::pin(async move { a })
+    }
 }
 
 struct World {
@@ -211,6 +233,8 @@ struct World {
     now: Arc<AtomicI64>,
     refreshed: Arc<AtomicUsize>,
     token: TokenFake,
+    /// The sync after a credential change never returns while set.
+    sync_hangs: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct Opts {
@@ -251,12 +275,17 @@ impl World {
             routes: Arc::new(Mutex::new(vec![])),
             now: Arc::new(AtomicI64::new(1_789_552_800_000)), // 2026-09-16T10:00:00Z
             refreshed: Arc::new(AtomicUsize::new(0)),
+            sync_hangs: Arc::default(),
             token: TokenFake {
                 calls: Arc::default(),
                 answer: Arc::new(Mutex::new((
                     200,
                     json!({"access_token": "acc-2", "refresh_token": "ref-2", "expires_in": 3600}),
                 ))),
+                gets: Arc::default(),
+                get_answer: Arc::new(Mutex::new(Ok((200, json!({"data": []}))))),
+                get_answers: Arc::default(),
+                on_get: Arc::default(),
             },
         }
     }
@@ -265,6 +294,7 @@ impl World {
         let codes = self.codes.clone();
         let routes = self.routes.clone();
         let refreshed = self.refreshed.clone();
+        let hangs = self.sync_hangs.clone();
         let now = self.now.clone();
         let offset = o.clock_offset;
         Llm::new(LlmOptions {
@@ -281,7 +311,12 @@ impl World {
             plain_keys: o.plain,
             on_credentials_changed: Arc::new(move || {
                 refreshed.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async {})
+                let hang = hangs.load(Ordering::SeqCst);
+                Box::pin(async move {
+                    if hang {
+                        std::future::pending::<()>().await;
+                    }
+                })
             }),
             fetch: Arc::new(self.token.clone()),
             now: Arc::new(move || now.load(Ordering::SeqCst) + offset),
@@ -1737,4 +1772,609 @@ fn the_agents_a_restore_would_break() {
     }))
     .expect("store");
     assert_eq!(super::store::agents_using_models(&st), 6);
+}
+
+fn codex_login(expires: i64) -> Map<String, Value> {
+    m(json!({
+        "changeId": "chg-c", "kind": "add", "credentialId": "cred-codex", "provider": "openai_codex",
+        "providerName": "ChatGPT", "credKind": "oauth", "placeholder": "eyJhbGciOiJub25lIn0.eyJjYyI6MX0.cc",
+        "hint": "marco@example.com", "profileId": "openai:controlclaw-chatgpt",
+        "swap": {"matchDomain": "chatgpt.com", "locations": ["header:authorization"]},
+        "oauth": {"tokenEndpoint": "https://auth.example/oauth/token", "clientId": "app_test"},
+        "agents": [bot()],
+        "secret": {"oauth": {"access": "acc-1", "refresh": "ref-1", "expires": expires, "accountId": "acct_1", "email": "marco@example.com"}},
+    }))
+}
+
+#[tokio::test]
+async fn a_check_asks_the_provider_with_the_key_and_changes_nothing() {
+    let w = World::new();
+    let fw = w.plain();
+    let check = |id: &str| fw.check(m(json!({"credentialId": id})));
+    // past the time an answer stands, so the next check asks the provider again
+    let later = || w.now.fetch_add(CHECK_REUSE_MS, Ordering::SeqCst);
+
+    assert!(check("").await.is_err(), "a check names its credential");
+    let r = check("cred-openai").await.unwrap();
+    assert!(r.ok);
+    assert_eq!(data(&r), json!({"known": false, "result": "unknown"}));
+
+    assert_eq!(fw.propose(m(openai_key())).await.unwrap().status, "applied");
+    let pushes = w.refreshed.load(Ordering::SeqCst);
+    let r = check("cred-openai").await.unwrap();
+    assert_eq!((r.ok, r.status.as_str()), (true, "done"));
+    assert_eq!(data(&r), json!({"known": true, "result": "ok", "httpStatus": 200}));
+    let gets = w.token.gets.lock().unwrap().clone();
+    assert_eq!(gets.len(), 1);
+    assert_eq!(gets[0].0, "https://api.openai.com/v1/models");
+    assert_eq!(
+        gets[0].1,
+        vec![(
+            "authorization".to_string(),
+            "Bearer sk-real-openai-key-a1b2".to_string()
+        )]
+    );
+
+    // a refused key: the provider's words, without the key should it quote it
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((
+        401,
+        json!({"error": {"message": "Incorrect API key provided: sk-real-openai-key-a1b2. Find yours at platform.openai.com."}}),
+    ));
+    let d = data(&check("cred-openai").await.unwrap());
+    assert_eq!(d["result"], json!("refused"));
+    assert_eq!(d["httpStatus"], json!(401));
+    assert_eq!(
+        d["message"],
+        json!("Incorrect API key provided: …. Find yours at platform.openai.com.")
+    );
+    // and nothing here changes: the key is not marked failed, nothing is pushed or reported
+    assert!(fw.summary().0.iter().all(|c| c.failed.is_none()));
+    assert_eq!(w.refreshed.load(Ordering::SeqCst), pushes);
+    assert!(fw.drain_reports().is_empty());
+
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((429, json!({"error": {"message": "Rate limit reached"}})));
+    assert_eq!(data(&check("cred-openai").await.unwrap())["result"], json!("limited"));
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((503, json!({})));
+    assert_eq!(
+        data(&check("cred-openai").await.unwrap()),
+        json!({"known": true, "result": "error", "httpStatus": 503})
+    );
+    later();
+    *w.token.get_answer.lock().unwrap() = Err("fetch failed".into());
+    assert_eq!(
+        data(&check("cred-openai").await.unwrap()),
+        json!({"known": true, "result": "unreachable", "message": "fetch failed"})
+    );
+    // a key restricted to some permissions cannot list the models: not a refused key
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((
+        403,
+        json!({"error": {"message": "You have insufficient permissions for this operation. Missing scopes: api.model.read."}}),
+    ));
+    assert_eq!(
+        data(&check("cred-openai").await.unwrap())["result"],
+        json!("unverified")
+    );
+}
+
+#[tokio::test]
+async fn a_check_asked_again_within_a_minute_gets_the_same_answer() {
+    let w = World::new();
+    let fw = w.plain();
+    let check = |id: &str| fw.check(m(json!({"credentialId": id})));
+    assert_eq!(fw.propose(m(openai_key())).await.unwrap().status, "applied");
+
+    let first = data(&check("cred-openai").await.unwrap());
+    *w.token.get_answer.lock().unwrap() = Ok((401, json!({})));
+    for _ in 0..20 {
+        assert_eq!(data(&check("cred-openai").await.unwrap()), first);
+    }
+    assert_eq!(w.token.gets.lock().unwrap().len(), 1, "one request for 21 checks");
+
+    // two at once: the second waits for the first and takes its answer
+    w.now.fetch_add(CHECK_REUSE_MS, Ordering::SeqCst);
+    let (a, b) = tokio::join!(check("cred-openai"), check("cred-openai"));
+    assert_eq!(data(&a.unwrap()), data(&b.unwrap()));
+    assert_eq!(w.token.gets.lock().unwrap().len(), 2);
+
+    // a new key is a new check, at once
+    let mut again = openai_key();
+    again["changeId"] = json!("chg-2");
+    again["secret"] = json!({"apiKey": "sk-another-openai-key-c3d4"});
+    assert_eq!(fw.propose(m(again)).await.unwrap().status, "applied");
+    check("cred-openai").await.unwrap();
+    assert_eq!(w.token.gets.lock().unwrap().len(), 3);
+
+    // and so is a minute later
+    check("cred-openai").await.unwrap();
+    assert_eq!(w.token.gets.lock().unwrap().len(), 3);
+    w.now.fetch_add(CHECK_REUSE_MS, Ordering::SeqCst);
+    check("cred-openai").await.unwrap();
+    assert_eq!(w.token.gets.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn each_provider_is_checked_with_its_own_request() {
+    let cred = |domain: &str, kind: &str, secret: Value| -> StoredCredential {
+        serde_json::from_value(json!({
+            "provider": "p", "kind": kind, "placeholder": "x", "profileId": "p:controlclaw",
+            "swap": {"matchDomain": domain, "locations": []}, "secret": secret,
+        }))
+        .unwrap()
+    };
+    let key = json!({"apiKey": "k-123456789"});
+    let (url, h) = check_request(&cred("api.anthropic.com", "api_key", key.clone())).unwrap();
+    assert_eq!(url, "https://api.anthropic.com/v1/models");
+    assert!(h.contains(&("x-api-key".to_string(), "k-123456789".to_string())));
+    let (_, h) = check_request(&cred(
+        "api.anthropic.com",
+        "token",
+        json!({"token": "sk-ant-oat01-abc"}),
+    ))
+    .unwrap();
+    assert!(h.contains(&("authorization".to_string(), "Bearer sk-ant-oat01-abc".to_string())));
+    assert!(h.contains(&("anthropic-beta".to_string(), "oauth-2025-04-20".to_string())));
+    let (url, h) = check_request(&cred("generativelanguage.googleapis.com", "api_key", key.clone())).unwrap();
+    assert!(url.starts_with("https://generativelanguage.googleapis.com/v1beta/models"));
+    assert_eq!(h, vec![("x-goog-api-key".to_string(), "k-123456789".to_string())]);
+    assert_eq!(
+        check_request(&cred("openrouter.ai", "api_key", key.clone())).unwrap().0,
+        "https://openrouter.ai/api/v1/key"
+    );
+    assert_eq!(
+        check_request(&cred("ai-gateway.vercel.sh", "api_key", key.clone()))
+            .unwrap()
+            .0,
+        "https://ai-gateway.vercel.sh/v1/credits"
+    );
+    assert!(
+        check_request(&cred("llm.example", "api_key", key)).is_none(),
+        "no request known"
+    );
+    assert!(
+        check_request(&cred("api.openai.com", "api_key", json!({}))).is_none(),
+        "no secret"
+    );
+
+    // a ChatGPT sign-in is tried with its access token and its account
+    let login = cred(
+        "chatgpt.com",
+        "oauth",
+        json!({"access": "acc-1", "refresh": "ref-1", "expires": 1, "accountId": "acct_1"}),
+    );
+    assert_eq!(
+        sign_in_probe(&login).unwrap(),
+        (
+            CHATGPT_PROBE_URL.to_string(),
+            vec![
+                ("authorization".to_string(), "Bearer acc-1".to_string()),
+                ("chatgpt-account-id".to_string(), "acct_1".to_string()),
+            ]
+        )
+    );
+    assert!(sign_in_probe(&cred("auth.example", "oauth", json!({"access": "a"}))).is_none());
+
+    // Google answers a bad key with a 400
+    let bad = json!({"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}});
+    assert_eq!(classify_check(400, &bad), "refused");
+    assert_eq!(
+        classify_check(400, &json!({"error": {"message": "bad request"}})),
+        "error"
+    );
+    assert_eq!(classify_check(401, &json!({})), "refused");
+    // a 403 is a refused key only when the provider says the key is bad
+    assert_eq!(classify_check(403, &json!({})), "unverified");
+    let api_off = json!({"error": {"code": 403, "message": "Generative Language API has not been used in project 123 before or it is disabled.", "status": "PERMISSION_DENIED"}});
+    assert_eq!(classify_check(403, &api_off), "unverified");
+    let restricted = json!({"error": {"message": "You have insufficient permissions for this operation.", "type": "invalid_request_error"}});
+    assert_eq!(classify_check(403, &restricted), "unverified");
+    assert_eq!(classify_check(403, &bad), "refused");
+    assert_eq!(
+        classify_check(403, &json!({"error": {"code": "invalid_api_key"}})),
+        "refused"
+    );
+}
+
+#[test]
+fn only_an_oauth_refusal_kills_a_refresh_token() {
+    let grant = json!({"error": "invalid_grant", "error_description": "refresh token revoked"});
+    assert!(refresh_token_dead(400, &grant));
+    assert!(refresh_token_dead(
+        401,
+        &json!({"error": {"code": "refresh_token_reused"}})
+    ));
+    assert!(!refresh_token_dead(429, &json!({"error": "rate_limited"})));
+    assert!(!refresh_token_dead(500, &grant));
+    assert!(!refresh_token_dead(503, &json!({})));
+    assert!(!refresh_token_dead(403, &json!({})), "a page in front of the endpoint");
+    assert!(!refresh_token_dead(404, &grant));
+}
+
+#[tokio::test]
+async fn a_check_of_a_sign_in_tries_its_token_and_refreshes_only_when_it_must() {
+    let w = World::new();
+    let fw = w.plain();
+    let check = || fw.check(m(json!({"credentialId": "cred-codex"})));
+    let later = || w.now.fetch_add(CHECK_REUSE_MS, Ordering::SeqCst);
+    assert_eq!(
+        fw.propose(codex_login(w.now() + 60 * 60_000)).await.unwrap().status,
+        "applied"
+    );
+    let pushes = w.refreshed.load(Ordering::SeqCst);
+
+    // not due: the access token is tried, nothing is refreshed
+    let d = data(&check().await.unwrap());
+    assert_eq!(d, json!({"known": true, "result": "ok", "httpStatus": 200}));
+    assert!(w.token.calls.lock().unwrap().is_empty(), "no refresh");
+    let gets = w.token.gets.lock().unwrap().clone();
+    assert_eq!(gets.len(), 1);
+    assert_eq!(gets[0].0, CHATGPT_PROBE_URL);
+    assert!(
+        gets[0]
+            .1
+            .contains(&("authorization".to_string(), "Bearer acc-1".to_string()))
+    );
+    assert_eq!(w.refreshed.load(Ordering::SeqCst), pushes);
+
+    // ChatGPT busy or behind a guard: no verdict, and no refresh
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((503, json!({})));
+    assert_eq!(data(&check().await.unwrap())["result"], json!("error"));
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((403, json!({})));
+    assert_eq!(data(&check().await.unwrap())["result"], json!("unverified"));
+    assert!(w.token.calls.lock().unwrap().is_empty(), "still no refresh");
+    assert!(fw.summary().0.iter().all(|c| c.failed.is_none()));
+
+    // the access token refused before its time: the refresh says whether the sign-in works
+    later();
+    *w.token.get_answer.lock().unwrap() = Ok((401, json!({})));
+    assert_eq!(data(&check().await.unwrap())["result"], json!("ok"));
+    assert_eq!(w.token.calls.lock().unwrap().len(), 1);
+    let s = w.load("llm.enc").credentials["cred-codex"].secret.clone();
+    assert_eq!(
+        (s["access"].clone(), s["refresh"].clone()),
+        (json!("acc-2"), json!("ref-2"))
+    );
+    assert_eq!(w.refreshed.load(Ordering::SeqCst), pushes + 1);
+
+    // due: refreshed, refused, failed and reported, as a timed refresh is
+    *w.token.get_answer.lock().unwrap() = Ok((200, json!({})));
+    w.now.fetch_add(60 * 60_000, Ordering::SeqCst);
+    *w.token.answer.lock().unwrap() = (
+        400,
+        json!({"error": "invalid_grant", "error_description": "refresh token revoked"}),
+    );
+    let d = data(&check().await.unwrap());
+    assert_eq!(d["result"], json!("refused"));
+    assert_eq!(
+        d["message"],
+        json!("Token refresh refused: refresh token revoked. Connect the account again.")
+    );
+    let reports = fw.drain_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].command_id, "llm.refresh:cred-codex");
+    assert!(fw.token_for("cred-codex").is_none());
+    let gets = w.token.gets.lock().unwrap().len();
+
+    // failed and asked again at once: the same answer, nothing sent
+    assert_eq!(data(&check().await.unwrap())["result"], json!("refused"));
+    assert_eq!(w.token.calls.lock().unwrap().len(), 2);
+
+    // a failed sign-in is refreshed, never only tried: accepted again, no longer failed
+    later();
+    *w.token.answer.lock().unwrap() = (
+        200,
+        json!({"access_token": "acc-3", "refresh_token": "ref-3", "expires_in": 3600}),
+    );
+    assert_eq!(data(&check().await.unwrap())["result"], json!("ok"));
+    assert_eq!(w.token.gets.lock().unwrap().len(), gets);
+    assert_eq!(fw.token_for("cred-codex").as_deref(), Some("acc-3"));
+    assert!(fw.summary().0.iter().all(|c| c.failed.is_none()));
+}
+
+#[tokio::test]
+async fn a_busy_token_endpoint_never_fails_a_sign_in() {
+    let w = World::new();
+    let fw = w.plain();
+    let check = || fw.check(m(json!({"credentialId": "cred-codex"})));
+    // already expired, so the check refreshes
+    assert_eq!(fw.propose(codex_login(w.now() - 1000)).await.unwrap().status, "applied");
+    let pushes = w.refreshed.load(Ordering::SeqCst);
+
+    for (status, body) in [
+        (
+            429,
+            json!({"error": "rate_limited", "error_description": "Too many requests"}),
+        ),
+        (500, json!({"error": "server_error"})),
+        (502, json!({})),
+        (403, json!({})),
+    ] {
+        *w.token.answer.lock().unwrap() = (status, body);
+        let d = data(&check().await.unwrap());
+        assert_eq!(d["result"], json!("error"), "HTTP {status}");
+        assert_eq!(d["httpStatus"], json!(status));
+        assert!(fw.token_for("cred-codex").is_some(), "HTTP {status}: not failed");
+        assert!(fw.drain_reports().is_empty(), "HTTP {status}: nothing reported");
+        w.now.fetch_add(CHECK_REUSE_MS, Ordering::SeqCst);
+    }
+    assert_eq!(w.refreshed.load(Ordering::SeqCst), pushes);
+    let s = w.load("llm.enc").credentials["cred-codex"].secret.clone();
+    assert_eq!(s["refresh"], json!("ref-1"), "the refresh token is kept");
+
+    // the timed refresh the same
+    *w.token.answer.lock().unwrap() = (429, json!({"error": "rate_limited"}));
+    fw.refresh_due().await;
+    assert!(fw.token_for("cred-codex").is_some());
+    assert!(fw.drain_reports().is_empty());
+    *w.token.answer.lock().unwrap() = (503, json!({"error": "unavailable"}));
+    fw.refresh_due().await;
+    assert!(fw.token_for("cred-codex").is_some());
+    assert!(fw.drain_reports().is_empty());
+}
+
+// ---- the timed credential check (T-famfix) ----
+
+impl World {
+    fn answer_checks(&self, answers: &[(u16, Value)]) {
+        *self.token.get_answers.lock().unwrap() = answers.iter().cloned().collect();
+        // Past the queue, a network error: nothing more is answered.
+        *self.token.get_answer.lock().unwrap() = Err("fetch failed".into());
+    }
+
+    fn checks(&self) -> Vec<TokenCall> {
+        std::mem::take(&mut *self.token.gets.lock().unwrap())
+    }
+}
+
+fn failed_of(fw: &Llm, id: &str) -> Option<String> {
+    fw.summary().0.into_iter().find(|c| c.id == id).and_then(|c| c.failed)
+}
+
+/// ChatGPT, added with nobody approved (applies at once), its token valid for another hour.
+async fn chatgpt(w: &World, fw: &Llm) {
+    let expires = w.now() + 60 * 60_000;
+    let r = fw
+        .propose(m(json!({
+            "changeId": "chg-cx", "kind": "add", "credentialId": "cred-codex", "provider": "openai_codex",
+            "providerName": "ChatGPT", "credKind": "oauth", "placeholder": "eyJhbGciOiJub25lIn0.eyJjYyI6MX0.cc",
+            "hint": "marco@example.com", "label": "marco@example.com", "profileId": "openai:controlclaw-chatgpt",
+            "swap": {"matchDomain": "chatgpt.com", "locations": ["header:authorization"]},
+            "oauth": {"tokenEndpoint": "https://auth.example/oauth/token", "clientId": "app_test"},
+            "agents": [bot()],
+            "secret": {"oauth": {"access": "acc-1", "refresh": "ref-1", "expires": expires, "accountId": "acct_1"}},
+        })))
+        .await
+        .unwrap();
+    assert_eq!(r.status, "applied");
+}
+
+#[tokio::test]
+async fn the_timer_checks_a_key_and_a_refused_one_is_failed_until_it_works_again() {
+    let w = World::new();
+    let fw = w.plain();
+    assert_eq!(fw.propose(m(openai_key())).await.unwrap().status, "applied");
+    assert_eq!(
+        w.agent.calls()[0].timeout,
+        Some(Duration::from_millis(LLM_PUSH_MS)),
+        "an add waits for the box as long as a one-agent push does"
+    );
+
+    let refused = || (401, json!({"error": {"message": "Incorrect API key provided"}}));
+    // one refusal is not enough: the provider can have a bad minute
+    w.answer_checks(&[refused()]);
+    fw.verify_due().await;
+    let gets = w.checks();
+    assert_eq!(gets.len(), 1, "llm.check's request");
+    assert_eq!(gets[0].0, "https://api.openai.com/v1/models");
+    assert!(fw.drain_reports().is_empty());
+    assert_eq!(failed_of(&fw, "cred-openai"), None);
+    // asked again 90 s later, and a pass before that asks nothing, even after the proxy saw the
+    // agent refused (which would otherwise hurry a check into llm.check's 60 s answer)
+    w.now.fetch_add(10_000, Ordering::SeqCst);
+    fw.refused_on("api.openai.com");
+    w.now.fetch_add(50_000, Ordering::SeqCst);
+    fw.verify_due().await;
+    assert!(w.checks().is_empty());
+    w.now.fetch_add(RECHECK_MS - 60_000, Ordering::SeqCst);
+    w.answer_checks(&[(200, json!({"data": []}))]);
+    fw.verify_due().await;
+    assert_eq!(w.checks().len(), 1);
+    assert!(fw.drain_reports().is_empty(), "refused, then fine: nothing to say");
+    // two in a row fail it
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    w.answer_checks(&[refused()]);
+    fw.verify_due().await;
+    assert!(fw.drain_reports().is_empty());
+    w.now.fetch_add(RECHECK_MS, Ordering::SeqCst);
+    w.answer_checks(&[refused()]);
+    fw.verify_due().await;
+    assert_eq!(w.checks().len(), 2);
+    let reports = fw.drain_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].command_id, "llm.refresh:cred-openai");
+    assert!(!reports[0].ok);
+    assert_eq!(reports[0].message, "OpenAI no longer accepts this key. Add a new key.");
+    assert_eq!(
+        w.load("llm.enc").credentials["cred-openai"].failed_by.as_deref(),
+        Some("check")
+    );
+
+    // not again before its time, and a refusal the proxy saw a minute later does not hurry it
+    fw.verify_due().await;
+    w.now.fetch_add(60_000, Ordering::SeqCst);
+    fw.refused_on("api.openai.com");
+    fw.verify_due().await;
+    assert!(w.checks().is_empty());
+    // two minutes on it does
+    w.now.fetch_add(CHECK_AGAIN_MS, Ordering::SeqCst);
+    fw.refused_on("API.openai.com");
+    w.answer_checks(&[(200, json!({"data": []}))]);
+    fw.verify_due().await;
+    assert_eq!(w.checks().len(), 1);
+    let reports = fw.drain_reports();
+    assert_eq!(reports.len(), 1, "works again: said once");
+    assert!(reports[0].ok);
+    assert_eq!(failed_of(&fw, "cred-openai"), None);
+
+    // every 20 minutes otherwise; no answer, a rate limit or a key without the models scope says nothing
+    for answer in [
+        None,
+        Some((429, json!({}))),
+        Some((
+            401,
+            json!({"error": {"message": "You have insufficient permissions for this operation. Missing scopes: api.model.read"}}),
+        )),
+    ] {
+        w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+        w.answer_checks(&answer.into_iter().collect::<Vec<_>>());
+        fw.verify_due().await;
+        assert_eq!(w.checks().len(), 1);
+        assert!(fw.drain_reports().is_empty());
+        assert_eq!(failed_of(&fw, "cred-openai"), None);
+    }
+}
+
+#[tokio::test]
+async fn the_timer_checks_a_sign_in_as_llm_check_does() {
+    let w = World::new();
+    let fw = w.plain();
+    chatgpt(&w, &fw).await;
+
+    // its access token works: read, not refreshed
+    w.answer_checks(&[(200, json!({}))]);
+    fw.verify_due().await;
+    let gets = w.checks();
+    assert_eq!(gets.len(), 1);
+    assert_eq!(gets[0].0, CHATGPT_PROBE_URL);
+    assert!(w.token.calls.lock().unwrap().is_empty(), "no refresh");
+
+    // refused with the old token, the refresh works: fine, and nobody is told anything
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    w.answer_checks(&[(401, json!({}))]);
+    fw.verify_due().await;
+    assert_eq!(w.token.calls.lock().unwrap().len(), 1, "one refresh");
+    assert!(fw.drain_reports().is_empty());
+    assert_eq!(failed_of(&fw, "cred-codex"), None);
+
+    // a busy token endpoint is not a verdict
+    *w.token.answer.lock().unwrap() = (429, json!({"error": "rate_limited"}));
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    w.answer_checks(&[(401, json!({}))]);
+    fw.verify_due().await;
+    assert!(fw.drain_reports().is_empty());
+    assert_eq!(failed_of(&fw, "cred-codex"), None);
+
+    // a dead refresh token is: reported at once, and not checked again
+    *w.token.answer.lock().unwrap() = (
+        400,
+        json!({"error": "invalid_grant", "error_description": "refresh token revoked"}),
+    );
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    w.answer_checks(&[(401, json!({}))]);
+    fw.verify_due().await;
+    let reports = fw.drain_reports();
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].message.starts_with("Token refresh refused"));
+    assert!(failed_of(&fw, "cred-codex").is_some());
+    w.checks();
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    fw.verify_due().await;
+    assert!(w.checks().is_empty());
+
+    // a Reconnect clears it and is checked on the next pass
+    let expires = w.now() + 60 * 60_000;
+    fw.propose(m(json!({
+        "changeId": "chg-re", "kind": "replace", "credentialId": "cred-codex", "provider": "openai_codex",
+        "providerName": "ChatGPT", "credKind": "oauth", "placeholder": "eyJhbGciOiJub25lIn0.eyJjYyI6MX0.cc",
+        "profileId": "openai:controlclaw-chatgpt",
+        "swap": {"matchDomain": "chatgpt.com", "locations": ["header:authorization"]},
+        "oauth": {"tokenEndpoint": "https://auth.example/oauth/token", "clientId": "app_test"},
+        "agents": [],
+        "secret": {"oauth": {"access": "acc-new", "refresh": "ref-new", "expires": expires, "accountId": "acct_1"}},
+    })))
+    .await
+    .unwrap();
+    assert_eq!(failed_of(&fw, "cred-codex"), None);
+    w.answer_checks(&[(200, json!({}))]);
+    fw.verify_due().await;
+    let gets = w.checks();
+    assert_eq!(gets.len(), 1);
+    assert!(gets[0].1.contains(&("authorization".into(), "Bearer acc-new".into())));
+}
+
+#[tokio::test]
+async fn a_key_replaced_while_its_check_runs_does_not_take_the_old_keys_answer() {
+    let w = World::new();
+    let fw = w.plain();
+    assert_eq!(fw.propose(m(openai_key())).await.unwrap().status, "applied");
+    let refused = (401, json!({"error": {"message": "Incorrect API key provided"}}));
+    // the first refusal of the old key
+    w.answer_checks(std::slice::from_ref(&refused));
+    fw.verify_due().await;
+    w.checks();
+    // the decisive second check: the person replaces the key while it is with the provider
+    let weak = Arc::downgrade(&fw);
+    *w.token.on_get.lock().unwrap() = Some(Box::new(move || {
+        if let Some(fw) = weak.upgrade() {
+            let mut st = fw.st();
+            let c = st.credentials.get_mut("cred-openai").unwrap();
+            c.secret.insert("apiKey".into(), json!("sk-real-openai-key-new0"));
+            fw.save(&st).unwrap();
+        }
+    }));
+    w.now.fetch_add(RECHECK_MS, Ordering::SeqCst);
+    w.answer_checks(&[refused]);
+    fw.verify_due().await;
+    assert_eq!(w.checks().len(), 1);
+    assert!(
+        fw.drain_reports().is_empty(),
+        "the old key's answer is not the new key's"
+    );
+    assert_eq!(failed_of(&fw, "cred-openai"), None);
+    // and the new key starts with no refusal against it: its first one is only a first one
+    w.now.fetch_add(CHECK_EVERY_MS, Ordering::SeqCst);
+    w.answer_checks(&[(401, json!({"error": {"message": "Incorrect API key provided"}}))]);
+    fw.verify_due().await;
+    assert_eq!(w.checks().len(), 1);
+    assert!(fw.drain_reports().is_empty());
+    assert_eq!(failed_of(&fw, "cred-openai"), None);
+}
+
+/// T-famfix review: the sync after a refresh never returns. The refresh is saved before it, the pass
+/// ends at the sync's bound, and the next refresh is not skipped (its `refreshing` flag was let go).
+#[tokio::test]
+async fn a_sync_that_never_returns_does_not_stop_the_refreshes() {
+    let w = World::new();
+    let fw = w.plain();
+    chatgpt(&w, &fw).await;
+    w.sync_hangs.store(true, Ordering::SeqCst);
+    w.now.fetch_add(50 * 60_000, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), fw.refresh_due())
+        .await
+        .expect("the pass ends");
+    assert_eq!(w.token.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        w.load("llm.enc").credentials["cred-codex"].secret["access"],
+        json!("acc-2"),
+        "saved before the sync"
+    );
+    // an hour on, the next refresh happens
+    *w.token.answer.lock().unwrap() = (
+        200,
+        json!({"access_token": "acc-3", "refresh_token": "ref-3", "expires_in": 3600}),
+    );
+    w.now.fetch_add(60 * 60_000, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), fw.refresh_due())
+        .await
+        .expect("the pass ends");
+    assert_eq!(w.token.calls.lock().unwrap().len(), 2, "not skipped");
+    assert_eq!(
+        w.load("llm.enc").credentials["cred-codex"].secret["access"],
+        json!("acc-3")
+    );
 }

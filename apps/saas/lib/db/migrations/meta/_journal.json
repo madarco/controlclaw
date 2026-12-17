@@ -1,0 +1,1119 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1774126688483,
+      "tag": "0000_init",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1774216010846,
+      "tag": "0001_add-vm-table",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1774263359536,
+      "tag": "0002_add-vm-keys-and-config",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1774265295698,
+      "tag": "0003_add-vm-internal-zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1780957698893,
+      "tag": "0004_observability-events",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1780999478143,
+      "tag": "0005_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1781023690478,
+      "tag": "0006_permission_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1781031092296,
+      "tag": "0007_security_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1781037251618,
+      "tag": "0008_inbound-channel-setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1781042210440,
+      "tag": "0009_integrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1781911607099,
+      "tag": "0010_mitm_store_and_egress_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1781915189350,
+      "tag": "0011_vm_role_and_private_net",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1781917729346,
+      "tag": "0012_vm_mitm_ca_cert",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1781943908064,
+      "tag": "0013_one_mitm_box_per_org",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1781946004385,
+      "tag": "0014_vm_hetzner_firewall_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1781959867149,
+      "tag": "0015_onbox_keys_ca_sig",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1781979550415,
+      "tag": "0016_egress_tunnel_effect",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1782032702145,
+      "tag": "0017_vmconfig_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1788953642554,
+      "tag": "0018_agent_hostname_unique",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1788963808605,
+      "tag": "0019_agent_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1788986758686,
+      "tag": "0020_permission_external_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1788990066578,
+      "tag": "0021_security_rule_title_match",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1788994645812,
+      "tag": "0022_vm_firewall_control",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1789027577743,
+      "tag": "0023_vm_provision_report",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1789552239469,
+      "tag": "0024_channels_and_firewall_commands",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1789578869235,
+      "tag": "0025_llm_providers",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1789676207024,
+      "tag": "0026_agent_llm_binding_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1789687944194,
+      "tag": "0027_channel_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1789730948184,
+      "tag": "0028_egress_ai",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1789735925974,
+      "tag": "0029_egress_rule_ai_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1789737716924,
+      "tag": "0030_egress_ai_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1789744861313,
+      "tag": "0031_included_ai_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1789748222866,
+      "tag": "0032_included_ai_carried",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1789773575137,
+      "tag": "0033_user-preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1789853315704,
+      "tag": "0034_agent_update_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1789930497039,
+      "tag": "0035_llm_change_vm_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1789938301914,
+      "tag": "0036_vm_org_role_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1789976757889,
+      "tag": "0037_firewall-self-update",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1790031051585,
+      "tag": "0038_box_software",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1790061398526,
+      "tag": "0039_admin-limit-overrides-and-audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1790062147658,
+      "tag": "0040_vm_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1790062372281,
+      "tag": "0041_backups",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1790062712117,
+      "tag": "0042_connectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1790074762524,
+      "tag": "0043_firewall-restore",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1790081437721,
+      "tag": "0044_recovery-cli",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1790110309502,
+      "tag": "0045_tailscale",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1790115154772,
+      "tag": "0046_ssh-grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1790203092674,
+      "tag": "0047_drive-folders",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1790203574496,
+      "tag": "0048_exit_allowance",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1790205238429,
+      "tag": "0049_drive-change-expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1790205966754,
+      "tag": "0050_web-search-credential",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1790223356854,
+      "tag": "0051_residential-exit",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1790271326475,
+      "tag": "0052_exit-allowance-pending-change",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1790284451058,
+      "tag": "0053_gateway-credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1790319261408,
+      "tag": "0054_residential-exit-country",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1790322062617,
+      "tag": "0055_vm-ansible-source",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1790328412844,
+      "tag": "0056_drive-failing-uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1790353440044,
+      "tag": "0057_google-account",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790364487298,
+      "tag": "0058_webhook-registrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790429670108,
+      "tag": "0059_store-health",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1790429730108,
+      "tag": "0060_disk-encryption",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1790520490901,
+      "tag": "0061_recovery-awaiting-firewall",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1790585383887,
+      "tag": "0062_code-recipients",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1790594947327,
+      "tag": "0063_better-auth-1-7",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1790609633480,
+      "tag": "0064_agent-sizes-and-locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1790667352545,
+      "tag": "0065_agent-resize",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1790680219464,
+      "tag": "0066_two-factor-and-passkeys",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1790675578550,
+      "tag": "0068_mac-app-devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1790683705944,
+      "tag": "0069_kill-switch",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1790708673266,
+      "tag": "0070_update-everything",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1790722042091,
+      "tag": "0072_gbrain-role",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1790760439435,
+      "tag": "0073_gbrain-brain",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1790764266446,
+      "tag": "0074_vm-domain-suffix",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1790771077969,
+      "tag": "0076_gbrain-connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1790784455684,
+      "tag": "0078_firewall-access",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1790799626382,
+      "tag": "0079_firewall-forgotten",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1790847812515,
+      "tag": "0080_base-image-lease",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1790887516520,
+      "tag": "0081_ready-pool",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1790926525481,
+      "tag": "0082_ready-pool-prepared",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1790943845426,
+      "tag": "0083_agentmail",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1790950620543,
+      "tag": "0084_agentmail_allowed_senders",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1790965258199,
+      "tag": "0085_meetings",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1791024441917,
+      "tag": "0086_twilio_voice",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1791024989994,
+      "tag": "0087_twilio_account_reservation",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1791044280469,
+      "tag": "0088_firewall_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1791045578652,
+      "tag": "0089_agent-doctor",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1791048588517,
+      "tag": "0090_doctor-firewall-transcripts",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1791103570882,
+      "tag": "0091_auto-updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1791111415383,
+      "tag": "0092_phone-account-sid-mask",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1791122282236,
+      "tag": "0093_team-chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1791124866146,
+      "tag": "0094_gateway-key-namespace",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1791145794457,
+      "tag": "0095_ai-instructions",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1791171037862,
+      "tag": "0096_mcp-oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1791178471007,
+      "tag": "0097_mcp-codes-in-console",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1791197641515,
+      "tag": "0098_agent-mcp",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1791208276348,
+      "tag": "0099_agent-mcp-override",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1791459289726,
+      "tag": "0100_update-batch-versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1791468212658,
+      "tag": "0101_agents-reach",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1791665863787,
+      "tag": "0102_admin-audit-actor-role",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1791740015369,
+      "tag": "0103_template-apply-grant",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1791796148109,
+      "tag": "0104_org-template",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1791802302364,
+      "tag": "0105_agent-batch",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1791816498073,
+      "tag": "0106_skills-directory",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1791824799843,
+      "tag": "0107_shared-notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1791837308007,
+      "tag": "0108_doctor-session-kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1791851594423,
+      "tag": "0109_skill_install_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1791864069661,
+      "tag": "0110_disk-partners",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1791865898600,
+      "tag": "0111_template-proposal",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1791869843457,
+      "tag": "0112_org_template_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1791876634126,
+      "tag": "0113_skill_import",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1791911296420,
+      "tag": "0114_disk_reseal",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1792751869790,
+      "tag": "0115_permission-request-agent-vm-ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1792758056210,
+      "tag": "0116_activity-vm-index",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1792762776140,
+      "tag": "0117_egress-hourly",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1792767145994,
+      "tag": "0118_team-chat-stats",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1792768297811,
+      "tag": "0119_agent_activity_vm_source_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1792769447920,
+      "tag": "0120_brain-stat",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1792771470985,
+      "tag": "0121_activity-started-at",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1792771474267,
+      "tag": "0122_agent-session",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1792772138398,
+      "tag": "0123_agent-metric",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1792774675019,
+      "tag": "0124_meeting-pending-instructions",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1792788873536,
+      "tag": "0125_ai-log-review",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1792973933844,
+      "tag": "0126_mcp-servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1793007201814,
+      "tag": "0127_rule-hourly",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1793014985272,
+      "tag": "0128_problems",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1794075701500,
+      "tag": "0129_contact-rate-limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1794085743451,
+      "tag": "0130_billing-expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1794087853064,
+      "tag": "0131_trial-card",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1794149226406,
+      "tag": "0132_cron-lease",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1794152631124,
+      "tag": "0133_auto-update-default",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1794231556738,
+      "tag": "0134_subscription-discount",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1794411107525,
+      "tag": "0135_auto-approve-copy",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1794520976977,
+      "tag": "0136_ai-false-alarm",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1794523399023,
+      "tag": "0137_routine-activity-index",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1794639371064,
+      "tag": "0138_ai-usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1794649766054,
+      "tag": "0139_ai-finding-review",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1794691588900,
+      "tag": "0140_trial-card-gate",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1794697558968,
+      "tag": "0141_cs-admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1794733976410,
+      "tag": "0142_cs-ban",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1794742281191,
+      "tag": "0143_vm-stop-reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1794829175831,
+      "tag": "0144_usage-chatgpt-subscription",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1794835520038,
+      "tag": "0145_ai-finding-turn",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1794835522474,
+      "tag": "0146_ai-finding-turn-asker",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1794845319970,
+      "tag": "0147_ai-finding-repeat",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1794950825500,
+      "tag": "0148_signup-request",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1795085687364,
+      "tag": "0149_support-reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1795088482117,
+      "tag": "0150_signup-funnel",
+      "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1795088484367,
+      "tag": "0151_signup-funnel-backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1795091814449,
+      "tag": "0152_ready-pool-claim-detail",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1795124200204,
+      "tag": "0153_brain-clients",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1795155244844,
+      "tag": "0154_brain_model_and_capture",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "7",
+      "when": 1796213796143,
+      "tag": "0155_job-table",
+      "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1796242957041,
+      "tag": "0156_cloud-setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1796248226522,
+      "tag": "0157_byoc_adopted_boxes",
+      "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "7",
+      "when": 1796315649446,
+      "tag": "0158_docker-host",
+      "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1796322515626,
+      "tag": "0159_docker-boxes",
+      "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "7",
+      "when": 1796333189530,
+      "tag": "0160_docker-host-public-names",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "7",
+      "when": 1796485896928,
+      "tag": "0161_console-tailnet",
+      "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "7",
+      "when": 1796826672279,
+      "tag": "0162_agent-samples-seen-at",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@controlclaw/hetzner-cloud",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "types": "./types.ts",
+  "exports": {
+    ".": "./types.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript https://docs.hetzner.cloud/cloud.spec.json -o types.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=24.16.0"
+  }
+}

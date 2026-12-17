@@ -150,6 +150,11 @@ fn fixture_with(applied_state: Option<Value>, memory: u64) -> Fx {
         consult_choices: None,
         poll: Duration::from_secs(3600),
         update_wait: Duration::from_secs(45),
+        meet_patch: {
+            let patch = dir.path().join("meeting-runtime-patch.py");
+            std::fs::write(&patch, "# the role's Meet patch").expect("patch");
+            patch
+        },
     };
     Fx {
         service: MeetingService::new(deps.clone()),
@@ -450,6 +455,70 @@ async fn restored_config_uses_the_accepted_policy_and_reserved_guest_profile() {
     let disabled = MeetingService::new(f.deps.clone());
     disabled.sanitize_restored_config(&staging).expect("sanitize");
     assert_eq!(read()["plugins"]["entries"]["google-meet"]["enabled"], false);
+}
+
+/// Meetings off on the box (no Meet patch, OpenClaw 2026.12.6): a restored config keeps the Meet
+/// plugin off and denied, so OpenClaw does not install it at the next start.
+#[tokio::test]
+async fn without_the_meet_patch_a_restored_config_keeps_meet_off_and_denied() {
+    let f = fixture();
+    std::fs::remove_file(&f.deps.meet_patch).expect("remove");
+    let staging = f.deps.openclaw_state_dir.join("restore");
+    std::fs::create_dir_all(&staging).expect("dir");
+    atomic_json(
+        &staging.join("openclaw.json"),
+        &json!({"plugins": {"allow": ["telegram", "google-meet"], "deny": ["other"], "entries": {"google-meet": {"enabled": true}}}}),
+    )
+    .expect("write");
+    f.service.sanitize_restored_config(&staging).expect("sanitize");
+    let restored: Value =
+        serde_json::from_slice(&std::fs::read(staging.join("openclaw.json")).expect("read")).expect("json");
+    assert_eq!(restored["plugins"]["entries"]["google-meet"]["enabled"], false);
+    assert_eq!(restored["plugins"]["deny"], json!(["other", "google-meet"]));
+    assert_eq!(
+        restored["plugins"]["allow"],
+        json!(["telegram", "cc-meeting-guard", "cc-meeting-voice"])
+    );
+    // Again: the deny is not repeated.
+    f.service.sanitize_restored_config(&staging).expect("sanitize");
+    let again: Value =
+        serde_json::from_slice(&std::fs::read(staging.join("openclaw.json")).expect("read")).expect("json");
+    assert_eq!(again["plugins"]["deny"], json!(["other", "google-meet"]));
+}
+
+/// Meetings off on the box: a join is refused before any lease or browser, and the schedule sees
+/// automatic joining as off.
+#[tokio::test]
+async fn without_the_meet_patch_joins_are_refused_before_the_lease_and_browser() {
+    let f = fixture();
+    std::fs::remove_file(&f.deps.meet_patch).expect("remove");
+    let err = f.service.join(invitation(0)).await.expect_err("refused");
+    assert_eq!(err.to_string(), MEETINGS_OFF);
+    assert!(f.media.lock().expect("media").is_empty(), "no media lease");
+    // The service's own startup stops the browser; nothing starts it.
+    let browser = f.browser.lock().expect("browser").clone();
+    assert!(browser.iter().all(|(start, _, _)| !start), "never started");
+    assert!(f.service.auto_join().is_none());
+    let scheduled = f
+        .service
+        .join_scheduled("https://meet.google.com/abc-defg-hij", json!({}), 0)
+        .await
+        .expect_err("refused");
+    assert!(matches!(scheduled, MeetingError::AutoJoinRefused(_)));
+}
+
+/// Meetings off on the box: settings that turn meetings on are applied (and recorded), but the Meet
+/// plugin's entry stays off.
+#[tokio::test]
+async fn without_the_meet_patch_applied_settings_leave_the_plugin_off() {
+    let f = fixture();
+    std::fs::remove_file(&f.deps.meet_patch).expect("remove");
+    let mut policy = enabled_policy();
+    policy["speech"] = speech();
+    f.service.apply(signed(2, policy, true)).await.expect("apply");
+    let entry = f.gw.oc.get()["config"]["plugins"]["entries"]["google-meet"].clone();
+    assert_eq!(entry["enabled"], false);
+    assert_eq!(entry["config"]["defaultMode"], "transcribe");
 }
 
 #[tokio::test]

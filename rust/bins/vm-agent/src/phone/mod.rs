@@ -244,6 +244,15 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
     });
     let settings_log = log.clone();
     deps.on_active = Arc::new(move |note| settings_log.settings(note));
+    // Before the phone service exists, so no setup patches the same files at the same time.
+    if catch_up_patch(app.config.home.join(".openclaw")) {
+        let (runner, restart) = (app.runner.clone(), platform.restart.clone());
+        tokio::spawn(async move {
+            if let Err(e) = restart_if_running(runner.as_ref(), &restart).await {
+                tracing::warn!("[phone] restart after the plugin was caught up: {e}");
+            }
+        });
+    }
     let service = PhoneService::new(deps);
     let binding = service.clone();
     let phone = Arc::new(Phone {
@@ -332,6 +341,47 @@ pub fn register(router: &mut Router, app: &Arc<App>) {
     });
 }
 
+/// Restart the gateway after the start-up catch-up, but only a running one: a gateway someone stopped
+/// stays stopped, and loads the new stage when it is started. `Ok(true)` when it was restarted.
+async fn restart_if_running(
+    runner: &dyn cc_proc::Runner,
+    restart: &Arc<dyn Fn() -> cc_http::BoxFuture<Result<(), String>> + Send + Sync>,
+) -> Result<bool, String> {
+    if crate::platform::health::service_status(runner, "openclaw").await != "running" {
+        return Ok(false);
+    }
+    restart().await.map(|()| true)
+}
+
+/// A voice-call plugin patched by an earlier release is brought to the last reviewed stage when this
+/// build starts (OpenClaw 2026.12.6's admission build is a later stage), so a phone set up before an
+/// Update keeps its realtime calls without being set up again. Only a plugin an earlier release
+/// patched (`compat::patched_earlier`) is changed, and `compat::patch_plugin` checks every digest
+/// first. The gateway restarted before this build started (the Update's handlers restart the
+/// vm-agent last), so `true` asks the caller to restart it, which loads the new stage.
+fn catch_up_patch(state_dir: std::path::PathBuf) -> bool {
+    let state_dir = std::env::var("OPENCLAW_STATE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(state_dir);
+    let Some(dir) = crate::platform::patch_check::find_plugin(&state_dir, "voice-call", Some(apply::PHONE_VERSION))
+    else {
+        return false;
+    };
+    if !compat::patched_earlier(&dir) {
+        return false;
+    }
+    match compat::patch_plugin(&dir) {
+        Ok(()) => {
+            tracing::info!("[phone] voice-call plugin brought to its last reviewed stage");
+            true
+        }
+        Err(e) => {
+            tracing::warn!("[phone] voice-call plugin left as it is: {e}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod session_tests {
     use super::*;
@@ -415,5 +465,31 @@ mod seen_tests {
         assert!(s.at.is_none() && !s.reading, "the stale answer was not kept");
         drop(s);
         assert!(!Phone::read_seen(&calls, 1).any);
+    }
+}
+
+#[cfg(test)]
+mod catch_up_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The start-up catch-up restarts a running gateway only: a stopped one stays stopped.
+    #[tokio::test]
+    async fn the_catch_up_restarts_a_running_gateway_only() {
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let r = restarts.clone();
+        let restart: Arc<dyn Fn() -> cc_http::BoxFuture<Result<(), String>> + Send + Sync> = Arc::new(move || {
+            r.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        });
+        let running = cc_proc::RecordingRunner::new();
+        running.answer(&["systemctl", "is-active", "openclaw"], cc_proc::ok("active\n"));
+        assert_eq!(restart_if_running(&running, &restart).await, Ok(true));
+        assert_eq!(restarts.load(Ordering::SeqCst), 1);
+        let stopped = cc_proc::RecordingRunner::new();
+        stopped.answer(&["systemctl", "is-active", "openclaw"], cc_proc::exit(3, "inactive\n"));
+        stopped.answer(&["systemctl", "cat", "openclaw"], cc_proc::ok("[Unit]\n"));
+        assert_eq!(restart_if_running(&stopped, &restart).await, Ok(false));
+        assert_eq!(restarts.load(Ordering::SeqCst), 1, "a stopped gateway is not started");
     }
 }

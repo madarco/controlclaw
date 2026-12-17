@@ -1,0 +1,1 @@
+ALTER TABLE "permission_request" ADD COLUMN "agent_vm_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;

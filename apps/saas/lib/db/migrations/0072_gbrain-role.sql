@@ -1,0 +1,16 @@
+-- T-101 PR 1, the GBrain box role (docs/plans/gbrain.md). Purely additive: one enum label.
+-- Nothing is dropped, nothing is rewritten, and no existing row changes.
+--
+-- `IF NOT EXISTS` for the reason 0064 gives: previews can share one database
+-- and every preview build runs `db:migrate`, so a renumbered branch is applied twice.
+--
+-- No "one brain per org" index here, deliberately. drizzle applies every pending migration in one
+-- transaction; Postgres refuses to use an enum label in the transaction that added it, and refuses
+-- `role::text` in an index predicate (the cast is not IMMUTABLE). `provisionGbrainBox` gates on a
+-- row lock of the org's firewall instead.
+--
+-- Generating this also picked up tables and columns that earlier hand-written migrations created
+-- (two-factor, passkeys, the update batches, `disk_tang_at`). They are deliberately not repeated
+-- here; 0072_snapshot.json does include them, so the next migration's diff starts from the real
+-- schema.
+ALTER TYPE "public"."vm_role" ADD VALUE IF NOT EXISTS 'gbrain';

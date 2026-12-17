@@ -1,0 +1,1 @@
+ALTER TABLE "drive_mount_state" ADD COLUMN IF NOT EXISTS "failing_uploads" integer;

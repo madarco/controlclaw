@@ -1,0 +1,47 @@
+{
+  "name": "@controlclaw/templates",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema.ts",
+    "./bundle": "./src/bundle.ts",
+    "./summary": "./src/summary.ts",
+    "./ids": "./src/ids.ts",
+    "./render": "./src/render.ts",
+    "./capture-merge": "./src/capture-merge.ts",
+    "./skill-folder": "./src/skill-folder.ts",
+    "./skill-files": "./src/skill-files.ts",
+    "./skill-names": "./src/skill-names.ts",
+    "./skill-directory": "./src/skill-directory.ts",
+    "./skill-payload": "./src/skill-payload.ts",
+    "./notes-directory": "./src/notes-directory.ts",
+    "./notes-folder": "./src/notes-folder.ts",
+    "./config-retry": "./src/config-retry.ts",
+    "./cc-runbook": "./src/cli-runbook.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "tsx --test src/*.test.ts",
+    "build:index": "tsx scripts/build-system-index.ts",
+    "build:runbook": "tsup && node scripts/check-runbook-bundle.mjs"
+  },
+  "dependencies": {
+    "@controlclaw/log-redact": "workspace:*",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "tsup": "^8.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=24.16.0"
+  }
+}

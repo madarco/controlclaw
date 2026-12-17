@@ -1,0 +1,17 @@
+{
+  "title": "Deploy OpenClaw",
+  "icon": "Server",
+  "pages": [
+    "docker-compose",
+    "coolify",
+    "dokploy",
+    "linode",
+    "hetzner",
+    "digitalocean",
+    "oracle-cloud",
+    "---Proxy only---",
+    "railway",
+    "fly",
+    "render"
+  ]
+}

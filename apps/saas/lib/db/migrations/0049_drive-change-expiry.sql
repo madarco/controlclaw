@@ -1,0 +1,1 @@
+ALTER TABLE "drive_change" ADD COLUMN "expires_at" timestamp;

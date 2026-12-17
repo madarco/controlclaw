@@ -1,0 +1,1 @@
+ALTER TABLE "egress_rule" ADD COLUMN "ai_review" boolean DEFAULT false NOT NULL;

@@ -1,0 +1,87 @@
+---
+title: Hetzner Cloud
+description: Deploy OpenClaw on a Hetzner Cloud server behind the open-source ControlClaw firewall, with one cloud-init script.
+icon: Cloud
+keywords: [OpenClaw Hetzner, deploy OpenClaw Hetzner Cloud, OpenClaw VPS, OpenClaw firewall, OpenClaw cloud-init]
+---
+
+A new Hetzner Cloud server installs Docker, Node and ControlClaw from a cloud-init script, then
+runs `npx controlclaw up --all`. That starts the firewall and a new OpenClaw as two containers.
+OpenClaw's container sits on a network whose only other member is the firewall, so every request
+it makes, its shell commands included, goes through the firewall.
+
+## Create the server
+
+In the [Hetzner Cloud console](https://console.hetzner.cloud), open your project and click
+**Add Server**.
+
+| Setting | Choose |
+| --- | --- |
+| Location | Any |
+| Image | Ubuntu 24.04 |
+| Type | Shared vCPU, 4 GB of RAM or more (x86 or Arm both work) |
+| SSH keys | Your key |
+| Cloud config | The script below |
+
+```yaml title="Cloud config"
+#cloud-config
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  - apt-get install -y nodejs
+  - npx --yes controlclaw up --all > /root/controlclaw-up.log 2>&1
+```
+
+Click **Create & Buy now**. The script takes a few minutes after the server boots.
+
+<Callout type="info" title="Leave the ports closed">
+  You don't need to open any port except SSH. The panel and OpenClaw's Control UI listen on the
+  server's loopback, and you reach them through an SSH tunnel. If you add a Hetzner firewall,
+  allow only port 22 in.
+</Callout>
+
+## Check the install
+
+```bash
+ssh root@<server_ip>
+tail -n 20 /root/controlclaw-up.log
+npx controlclaw status
+```
+
+Every line of `status` should start with ✓. If the log stops half way, run
+`npx controlclaw up --all` again: it checks what is there and goes on.
+
+## Open the panel and OpenClaw
+
+On your computer, open a tunnel to both:
+
+```bash
+ssh -L 8800:127.0.0.1:8800 -L 18789:127.0.0.1:18789 root@<server_ip>
+```
+
+On the server, print the panel's link and OpenClaw's:
+
+```bash
+npx controlclaw open
+grep "Control UI" /root/controlclaw-up.log
+```
+
+1. Open the panel's link (`http://127.0.0.1:8800/#setup=…`) and set the admin password. Until you
+   do, anyone with that link can set it.
+2. Open OpenClaw's Control UI link (`http://127.0.0.1:18789/#token=…`). It starts on **Model
+   Setup**: pick your provider and add your key. You can also add the key in the firewall's panel,
+   so OpenClaw never holds it.
+
+Ask OpenClaw something that needs the web. Its requests show in the panel's **Overview**, under the
+agent's name.
+
+## Lock it down
+
+A new firewall allows every site and logs it. In the panel, open **Internet access** and set
+**Every other site** to **Block**. Keys and bots you add in the panel keep working, because the
+firewall adds a rule for each. A key you keep in OpenClaw needs its provider's host allowed.
+
+## Remove it
+
+Delete the server in the Hetzner console. To keep the server and remove only ControlClaw:
+`npx controlclaw uninstall --purge`, then `docker compose -p openclaw down`.

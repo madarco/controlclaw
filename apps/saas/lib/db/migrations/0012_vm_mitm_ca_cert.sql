@@ -1,0 +1,1 @@
+ALTER TABLE "vm" ADD COLUMN "mitm_ca_cert" text;

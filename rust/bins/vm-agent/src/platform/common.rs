@@ -144,6 +144,9 @@ impl CliWrite {
 pub struct Offline {
     pub results: Vec<Result<String, String>>,
     pub started: Result<(), String>,
+    /// Not started again because someone stopped OpenClaw on purpose (before or during the writes):
+    /// neither a restart nor a failed one.
+    pub left_stopped: bool,
 }
 
 /// From OpenClaw 2026.11, a running gateway owns the credential store: `models auth paste-token`,
@@ -235,7 +238,13 @@ impl Deps {
                         let (Some(app), Some(um)) = (a.upgrade(), u.upgrade()) else {
                             return Err(NOT_RUNNING.to_string());
                         };
-                        crate::unmanaged::offline_writes(&app, &um, &deps, &bin, writes).await
+                        // A task of its own, as on a managed box (`openclaw::offline_writes`): a
+                        // caller that stops waiting must not leave the gateway stopped.
+                        tokio::spawn(
+                            async move { crate::unmanaged::offline_writes(&app, &um, &deps, &bin, writes).await },
+                        )
+                        .await
+                        .map_err(|e| format!("Saving the model credentials to OpenClaw failed: {e}"))?
                     })
                 })
             },

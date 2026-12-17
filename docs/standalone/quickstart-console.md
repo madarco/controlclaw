@@ -136,14 +136,14 @@ works on this machine only.
 
 After the setup the console has already added **This machine** as a Docker server, named its agents
 `<agent>.localhost` when it has no public address (**Only this machine**), and checked it. The next
-page opens New agent on it. Skip it, and the same is in **Settings → Docker servers**.
+page opens New agent on it. Skip it, and the same is on **Private cloud**.
 
-1. **Settings → Docker servers → This machine**: "Ready for agents" (setup ran the check).
-2. Under **Agents' pages**, how agents are named ([`docker-servers.md`](../../apps/saas/docs/features/docker-servers.md)):
-   - **Only this machine**: `<agent>.localhost`, for a browser on this machine (section 4);
-   - a machine with a public IPv4 address and ports 80 and 443 open: **The server's address, with
-     sslip.io**, or your domain;
-   - **No public address**: no pages at all.
+1. **Private cloud → This machine**: Ready (setup ran the check).
+2. Under **Agent addresses**, Change, how agents are named ([`private-cloud.md`](../../apps/saas/docs/features/private-cloud.md)):
+   - **Only this computer**: `<agent>.localhost`, for a browser on this machine (section 4);
+   - a machine with a public IPv4 address and ports 80 and 443 open: **sslip.io, for a quick try**,
+     or **Your domain**;
+   - **No address**: no pages at all.
 
    Pick sslip.io or a domain only when ports 80 and 443 are really open from the internet (a cloud
    firewall in front of the server counts). Otherwise each agent gets no certificate, its pages do
@@ -161,7 +161,7 @@ The console's container has `/var/run/docker.sock`. Using Docker through it is t
 root on this machine (or, with Docker Desktop, in its VM): whoever controls the console controls the
 machine. That is what lets it create the agents. Use a machine for agents only, and keep the console's
 address and its accounts as safe as a root password. Agents on one machine share its kernel
-([`docker-servers.md`](../../apps/saas/docs/features/docker-servers.md#what-a-docker-host-gives-away)).
+([`private-cloud.md`](../../apps/saas/docs/features/private-cloud.md#what-a-docker-host-gives-away)).
 
 Inside the container the console runs as its own user (uid 10001), which is given the socket's group.
 
@@ -252,15 +252,15 @@ and its widget site at `https://sandbox.<agent>.localhost`. The firewall's own p
     `certutil`, in `libnss3-tools`). With `sudo`, it goes in the system's store instead
     (`/usr/local/share/ca-certificates`), for curl and other tools. Firefox has its own store: import
     the file it names under Settings, Certificates, Authorities.
-  - Or download it from the console (Docker servers, Only this machine) and add it yourself.
+  - Or download it from the console (Private cloud, the certificate notice under Agent addresses) and add it yourself.
 
   `controlclaw console untrust-ca` takes back what `trust-ca` added, from the same place.
 - **Names under `.localhost`** reach this machine in Chrome, Firefox and Safari on macOS 26. A
   system that does not send them to itself needs a line per agent in `/etc/hosts`, such as
   `127.0.0.1 atlas.localhost sandbox.atlas.localhost`. `trust-ca` checks this on macOS and says so.
 - **From other machines** nothing of this works: they do not trust the authority, do not resolve the
-  names, and the proxy listens on loopback only. Turn on Remote access with Tailscale (Settings,
-  Docker servers) to open the console and the agents' pages from your other devices, at `ts.net`
+  names, and the proxy listens on loopback only. Turn on Remote access with Tailscale (Private
+  cloud) to open the console and the agents' pages from your other devices, at `ts.net`
   names with Let's Encrypt certificates
   ([`tailscale.md`](../../apps/saas/docs/features/tailscale.md#remote-access-to-a-console-on-one-machine)).
 

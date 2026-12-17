@@ -1,0 +1,7 @@
+{
+  "name": "@controlclaw/meetings", "version": "0.1.0",
+  "license": "AGPL-3.0-only", "private": true,
+  "type": "module", "exports": { ".": "./src/index.ts", "./archive": "./src/archive.ts", "./consult-model": "./src/consult-model.ts" },
+  "scripts": { "test": "tsx --test src/*.test.ts", "typecheck": "tsc --noEmit -p ." },
+  "devDependencies": { "@types/node": "^24.19.0", "tsx": "^4.23.15", "typescript": "^5.0.0" }
+}

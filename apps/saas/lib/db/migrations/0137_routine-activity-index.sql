@@ -1,0 +1,1 @@
+CREATE INDEX "agent_activity_routine_occurred_idx" ON "agent_activity" USING btree ("occurred_at") WHERE source = 'egress' and detail ? 'routine';
